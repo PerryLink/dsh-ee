@@ -74,6 +74,8 @@ lang: zh-CN
 | `runtime.chat.team_turn` | 团队对话里谁触发了任务：操作人就是发消息的员工，带 `bot_id`、`conversation_id`、`department`、`run_as` |
 | `runtime.chat.upload` | 团队对话里上传附件：操作人就是上传的员工，带 `conversation_id`、`bot_id`、`upload_id`、`name`、`size`、`format`（个人对话不记） |
 | `runtime.chat.upload_delete` | 团队对话里删除还没发出的附件：操作人就是删除的员工，字段同上 |
+| `runtime.artifact.list` | 谁看过文件库：操作人、`source`（`team` / `personal`）、`owner_id`、`owner`（触发那一轮的成员）、`conversation_id`、`department` |
+| `runtime.artifact.download` | 谁下载了哪个文件：在列表字段之外带 `artifact_id`、`artifact`（文件名）；不记文件内容或存储路径 |
 | `runtime.task.<状态>` | 任务结束（已有），带 `run_as` |
 
 ## 接口
