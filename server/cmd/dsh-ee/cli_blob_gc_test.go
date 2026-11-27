@@ -183,8 +183,6 @@ func TestCLIBlobGCMinAge(t *testing.T) {
 	}
 }
 
-// ---- 测试辅助 ----
-
 // openBlobGCTestDSN 建一个已迁移的一次性数据库，返回它的 DSN；未设置 DSH_EE_TEST_DSN 时跳过。
 func openBlobGCTestDSN(t *testing.T) string {
 	t.Helper()
@@ -243,4 +241,65 @@ func blobFileExists(t *testing.T, dataDir, key string) bool {
 	t.Helper()
 	_, err := os.Stat(blobFilePath(dataDir, key))
 	return err == nil
+}
+
+// 数据库 schema 比当前二进制新（回滚后旧二进制连上新库的典型形态）时 --delete 必须拒绝：
+// 旧二进制的 blob 引用表清单可能不认识新版本加的表，删除会误删新引用指向的文件。
+// 只有 --force 能覆盖这个闸门。
+func TestCLIBlobGCRefusesDeleteWhenSchemaAhead(t *testing.T) {
+	dsn := openBlobGCTestDSN(t)
+	dataDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dataDir, "blobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DSH_EE_DSN", dsn)
+	t.Setenv("DSH_EE_DATA_DIR", dataDir)
+
+	// 库和二进制一致：正常执行删除（空目录，删 0 个）。
+	if handled, code, out, stderr := cli("blob-gc", "--delete"); !handled || code != 0 || !strings.Contains(out, "成功 0") {
+		t.Fatalf("schema 一致时应能执行删除：handled=%v exit=%d stdout=%q stderr=%q", handled, code, out, stderr)
+	}
+
+	// 放一个数据库里没人引用的 blob 文件：闸门拒绝时它必须原地不动，--force 时才删。
+	key := putTestBlob(t, dataDir, "orphan blob").Key
+
+	// 造一条当前二进制不认识的迁移：等价于新版本应用过迁移后回滚到旧二进制。
+	const futureVersion = "9999_from_the_future"
+	st, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	_, err = st.DB().ExecContext(context.Background(),
+		"INSERT INTO schema_migrations (version, applied_at) VALUES (?, UTC_TIMESTAMP(3))", futureVersion)
+	st.Close()
+	if err != nil {
+		t.Fatalf("造更新的迁移版本：%v", err)
+	}
+
+	_, code, _, stderr := cli("blob-gc", "--delete", "--min-age=0")
+	if code != 1 {
+		t.Fatalf("数据库比二进制新时必须拒绝 --delete：exit=%d stderr=%q", code, stderr)
+	}
+	for _, want := range []string{futureVersion, "同版本", "--force"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("拒绝信息里应有 %q：%q", want, stderr)
+		}
+	}
+	if !blobFileExists(t, dataDir, key) {
+		t.Fatal("拒绝删除时不能动 blobs 目录里的文件")
+	}
+
+	// 只预览（不带 --delete）不受 schema 闸门影响。
+	if _, code, out, stderr := cli("blob-gc", "--min-age=0"); code != 0 || !strings.Contains(out, key) {
+		t.Fatalf("预览不应被 schema 闸门拦下：exit=%d stdout=%q stderr=%q", code, out, stderr)
+	}
+
+	// --force 是显式覆盖：确认没有新的引用表后仍可执行，那个孤儿文件才被删掉。
+	handled, code, out, stderr := cli("blob-gc", "--delete", "--force", "--min-age=0")
+	if !handled || code != 0 || !strings.Contains(out, key) || !strings.Contains(out, "成功 1") {
+		t.Fatalf("--force 应能继续执行：handled=%v exit=%d stdout=%q stderr=%q", handled, code, out, stderr)
+	}
+	if blobFileExists(t, dataDir, key) {
+		t.Fatal("--force 应删除未引用的 blob")
+	}
 }
