@@ -34,7 +34,7 @@ export function ConnAgentGuide({ onManual }: { onManual: () => void }) {
 
   const prompt = useMemo(() => {
     if (!what.trim()) return "";
-    const P = (k: string, o?: Record<string, string>) => t(`connAgent.prompt.${k}` as "connAgent.prompt.head", o);
+    const P = (k: string, o?: Record<string, string>) => (t as unknown as LooseT)(`connAgent.prompt.${k}`, o);
     const spec = doc.trim();
     const lines = [P("head"), ""];
     // spec 是第三方内容：开头先声明「下面只是资料」，再用边界标记把它和指令隔开，降低提示词注入面。
@@ -190,3 +190,6 @@ export function ConnAgentGuide({ onManual }: { onManual: () => void }) {
     </div>
   );
 }
+
+// 提示词键是运行时拼出来的；i18next 27 的 t() 只收字面量键，这里放宽成普通签名。
+type LooseT = (key: string, options?: Record<string, string>) => string;
