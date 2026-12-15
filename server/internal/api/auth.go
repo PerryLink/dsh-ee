@@ -140,12 +140,16 @@ func createSuperAdmin(ctx context.Context, st *store.Store, username, password s
 	return u, nil
 }
 
-// ---- 登录限流：同一用户名 15 分钟内连续失败 5 次即锁定 15 分钟 ----
+// ---- 登录限流：同一（用户名, 来源 IP）15 分钟内连续失败 5 次即锁定 15 分钟 ----
 //
-// 锁是按用户名全局生效的，所以它只用于惩罚「继续输错密码」的请求：检查点在密码校验
-// 之后（见 login），密码正确的合法用户不会被锁挡住。锁定期间不再累加失败、也不延长
-// 锁定到期时间，否则未认证者每发一次错误密码就能把 until 续到 now+lockFor，把用户名
-// 永久锁死。
+// 网页 / npm 登录的锁按 loginLockKey(用户名, IP) 计数，而不是只按用户名全局计数：
+// 全局锁让任何未认证者都能用 5 个错误密码把已知用户名（如 admin）锁住，合法用户从
+// 自己的 IP 也登不进来。按（用户名, IP）计数后，攻击者只能锁住自己那条来源，
+// 换 IP 猜同一用户名则仍受每 IP 的 loginIPLimiter 约束。
+//
+// 锁定期间 fail() 不再累加、也不延长到期时间，否则每次被拒的尝试都会把 until 续到
+// now+lockFor，锁可以被无限续期；到期后从零计数。管理模式提权（admin_mode.go）用
+// "elevate:"+用户名 作 key，只有持有效会话的本人能触发，沿用同一套计数。
 
 type loginLimiter struct {
 	mu    sync.Mutex
@@ -231,19 +235,22 @@ type loginReq struct {
 	Password string `json:"password"`
 }
 
-// usernameLocked 检查同一用户名的失败锁定。它只在密码校验失败之后调用（见 login）：
-// 密码正确时根本走不到这里，所以锁定不会把合法用户挡在门外，未认证者也就无法用
-// 错误密码对已知用户名做登录 DoS。命中时写 429（带 Retry-After）并计入 /metrics，
-// 调用方直接返回；锁定期内的失败不计数、不续期。
-func (s *Server) usernameLocked(w http.ResponseWriter, username string) bool {
-	remaining := s.limiter.lockRemaining(username)
+// loginLockKey 是登录失败锁定的计数 key：用户名（已小写）+ 来源 IP。IP 里不会出现
+// NUL，用它分隔不会与别的用户名 / IP 组合撞车，也不会与 "elevate:" 前缀的 key 撞车。
+func loginLockKey(username, ip string) string {
+	return username + "\x00" + ip
+}
+
+// usernameLocked 检查（用户名, IP）的失败锁定。login 在密码校验之前调用它：锁定期内
+// 无论密码对错都直接 429（带 Retry-After），不跑 bcrypt / LDAP，也不调用
+// limiter.fail（不续期）。命中计入 /metrics，调用方直接返回。
+func (s *Server) usernameLocked(w http.ResponseWriter, key string) bool {
+	remaining := s.limiter.lockRemaining(key)
 	if remaining <= 0 {
 		return false
 	}
 	s.loginUsernameLimited.Add(1)
-	if w.Header().Get("Retry-After") == "" {
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(remaining)))
-	}
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(remaining)))
 	// 文案里的 15 分钟与 lockFor 一致；params 给前端多语言文案插值用。
 	writeErrCode(w, http.StatusTooManyRequests, codeAuthTooManyAttempts,
 		map[string]any{"minutes": int(lockFor / time.Minute)}, "失败次数过多，请 15 分钟后再试")
@@ -296,6 +303,14 @@ func (s *Server) startWebSession(w http.ResponseWriter, r *http.Request, u *stor
 // login 验证密码并处理限流、审计与错误响应；失败时已写好响应，返回 false。via 是 web / npm。
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, via string) (*store.User, bool) {
 	ip := s.clientIP(r)
+	lockKey := loginLockKey(username, ip)
+	// （用户名, IP）处于锁定期：在密码校验之前拒绝，正确密码也不放行，省掉 bcrypt / LDAP。
+	// 这次被拒的尝试仍计入按 IP 的失败限流，锁定期内的猜测不能绕开 IP 计数；
+	// 但不调用 limiter.fail，锁定不会被续期。
+	if s.usernameLocked(w, lockKey) {
+		s.loginIPLimiter.fail(ip)
+		return nil, false
+	}
 	// 同一出口 IP 失败次数过多时直接拒绝，省掉后面昂贵的密码校验。
 	if retry, blocked := s.loginIPLimiter.blocked(ip); blocked {
 		s.loginIPLimited.Add(1)
@@ -303,19 +318,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 			map[string]any{"retry_after": retryAfterSeconds(retry)}, "登录失败次数过多，请稍后再试")
 		return nil, false
 	}
+	if s.credentialCheckHook != nil {
+		s.credentialCheckHook()
+	}
 	u, err := s.authenticate(r.Context(), username, password)
 	switch {
 	case errors.Is(err, errBadCredentials):
-		// 用户名锁定检查放在密码校验之后：上面的 authenticate 已经跑完恒时 bcrypt（或
-		// LDAP），密码正确的合法用户会直接走成功分支，不会因锁定被挡成 429。
-		// 只有密码确实错误、且该用户名正处于锁定窗口时才 429；此时不调用 limiter.fail，
-		// 否则 429 会不断把锁定到期时间往后推，攻击者可以永久锁死用户名。
-		if s.usernameLocked(w, username) {
-			return nil, false
-		}
 		s.loginFailures.Add(1)
 		s.loginIPLimiter.fail(ip)
-		s.limiter.fail(username)
+		s.limiter.fail(lockKey)
 		s.auditAs(r, nil, auditLoginFailed, username, map[string]any{"via": via})
 		writeErrCode(w, http.StatusUnauthorized, codeAuthBadCredentials, nil, err.Error())
 		return nil, false
@@ -330,7 +341,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 		s.internalErr(w, r, err)
 		return nil, false
 	}
-	s.limiter.reset(username)
+	s.limiter.reset(lockKey)
 	if err := s.store.TouchLogin(r.Context(), u.ID); err != nil {
 		s.log.Warn("记录登录时间失败", "err", err)
 	}

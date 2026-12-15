@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,92 +35,145 @@ func (c *fakeLoginClock) Advance(d time.Duration) {
 }
 
 // 锁定窗口不因继续失败而续期：锁定期间的 fail 既不累加计数、也不把 until 往后推，
-// 否则攻击者每发一次错误密码就能把用户名永久锁死。锁定到期后计数清零，一次失败
-// 不会立刻把用户名重新锁上。
+// 否则每次被拒的尝试都能把锁续上。锁定到期后计数清零，一次失败不会立刻重新锁上。
 func TestLoginLimiterLockDoesNotRenewAndClearsAfterExpiry(t *testing.T) {
 	clock := &fakeLoginClock{t: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}
 	l := newLoginLimiter()
 	l.now = clock.Now
+	key := loginLockKey("admin", "203.0.113.1")
 
 	for range maxFails {
-		l.fail("admin")
+		l.fail(key)
 	}
-	if !l.locked("admin") {
+	if !l.locked(key) {
 		t.Fatal("连续失败 maxFails 次后应进入锁定")
 	}
-	clock.Advance(10 * time.Minute)
-	// 锁定窗口内的失败尝试（即使有人绕过 handler 直接调 limiter）不能续期。
-	for range 100 {
-		l.fail("admin")
+	if l.locked(loginLockKey("admin", "203.0.113.2")) {
+		t.Fatal("锁定只应作用于同一（用户名, IP），其它 IP 不应被锁")
 	}
-	if got := l.lockRemaining("admin"); got != 5*time.Minute {
+	clock.Advance(10 * time.Minute)
+	for range 100 {
+		l.fail(key)
+	}
+	if got := l.lockRemaining(key); got != 5*time.Minute {
 		t.Fatalf("锁定期内的失败不应续期：剩余 %v，期望 5m（若被续期会变成 15m）", got)
 	}
 
 	clock.Advance(5*time.Minute + time.Second)
-	if l.locked("admin") {
+	if l.locked(key) {
 		t.Fatal("到达锁定到期时间后应解除锁定")
 	}
-	// 到期后第一次失败重新从 1 开始计数，旧的 5 次失败不能让它立刻再锁。
-	l.fail("admin")
-	if l.locked("admin") {
+	l.fail(key)
+	if l.locked(key) {
 		t.Fatal("锁定到期后的第一次失败不应立即重新锁定（计数应已清零）")
 	}
 }
 
-// 端到端验证锁定续期语义：锁定期间输错密码只返回 429，不改动锁定到期时间。
-// 如果 handler 在 locked 分支里仍然调用 limiter.fail（或 fail 没有防续期），
-// 10 分钟时那次 429 会把 until 续到 t+25m，后面的正确密码就只能 429。
-func TestLockedAttemptDoesNotExtendLock(t *testing.T) {
+type lockoutTestServer struct {
+	srv    *Server
+	url    string
+	clock  *fakeLoginClock
+	checks atomic.Int64 // login 真正跑凭据校验（bcrypt / LDAP）的次数
+}
+
+func newLockoutTestServer(t *testing.T, opts Options) *lockoutTestServer {
+	t.Helper()
 	st := openExtTestStore(t)
-	ctx := context.Background()
-	if _, err := Bootstrap(ctx, st, "admin", "admin-password-123"); err != nil {
+	if _, err := Bootstrap(context.Background(), st, "admin", "admin-password-123"); err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}
 	box, err := secret.NewBox(make([]byte, 32))
 	if err != nil {
 		t.Fatalf("new box: %v", err)
 	}
-	srv := New(st, box, Options{DataDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	clock := &fakeLoginClock{t: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}
-	srv.limiter.now = clock.Now
-	ts := httptest.NewServer(srv.Handler())
+	opts.DataDir = t.TempDir()
+	ls := &lockoutTestServer{clock: &fakeLoginClock{t: time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC)}}
+	ls.srv = New(st, box, opts, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ls.srv.limiter.now = ls.clock.Now
+	ls.srv.credentialCheckHook = func() { ls.checks.Add(1) }
+	ts := httptest.NewServer(ls.srv.Handler())
 	t.Cleanup(ts.Close)
+	ls.url = ts.URL
+	return ls
+}
 
-	const ip = "203.0.113.90"
-	hit := func(password string) int {
-		t.Helper()
-		body, _ := json.Marshal(map[string]string{"username": "admin", "password": password})
-		req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/auth/login", bytes.NewReader(body))
-		if err != nil {
-			t.Fatalf("new request: %v", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		// 测试服务器的直连对端是回环地址（可信代理），XFF 会被采信；IP 限流默认 50，够用。
-		req.Header.Set("X-Forwarded-For", ip)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("登录请求失败：%v", err)
-		}
-		resp.Body.Close()
-		return resp.StatusCode
+// login 发一次网页登录，返回状态码与错误 code（成功时为空）。测试服务器的直连对端是
+// 回环地址（可信代理），XFF 会被采信，用它模拟来源 IP。
+func (ls *lockoutTestServer) login(t *testing.T, ip, username, password string) (int, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	req, err := http.NewRequest(http.MethodPost, ls.url+"/api/auth/login", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
 	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Forwarded-For", ip)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("登录请求失败：%v", err)
+	}
+	defer resp.Body.Close()
+	var e struct {
+		Code string `json:"code"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&e)
+	return resp.StatusCode, e.Code
+}
 
-	for i := 0; i < maxFails; i++ {
-		if code := hit("wrong-password"); code != http.StatusUnauthorized {
+// 锁定期内：错误密码与正确密码都在凭据校验之前被拒（不跑 bcrypt / LDAP），
+// 且这些被拒的尝试继续计入按 IP 的失败限流。
+func TestLockedLoginRejectsBeforeCredentialCheckAndCountsIP(t *testing.T) {
+	const ipLimit = 8
+	ls := newLockoutTestServer(t, Options{LoginIPLimit: ipLimit, LoginIPWindow: 15 * time.Minute})
+	const ip = "203.0.113.50"
+
+	for i := range maxFails {
+		if code, _ := ls.login(t, ip, "admin", "wrong-password"); code != http.StatusUnauthorized {
 			t.Fatalf("第 %d 次错误密码应 401，得到 %d", i+1, code)
 		}
 	}
-	if code := hit("wrong-password"); code != http.StatusTooManyRequests {
+	if got := ls.checks.Load(); got != maxFails {
+		t.Fatalf("锁定前每次尝试都应校验凭据：%d 次，期望 %d", got, maxFails)
+	}
+	// 锁定期内：错误、正确密码都 429 auth.too_many_attempts，且不再跑凭据校验。
+	for _, pw := range []string{"wrong-password", "admin-password-123", "wrong-password"} {
+		code, errCode := ls.login(t, ip, "admin", pw)
+		if code != http.StatusTooManyRequests || errCode != codeAuthTooManyAttempts {
+			t.Fatalf("锁定期内（密码 %q）应 429 %s，得到 %d %q", pw, codeAuthTooManyAttempts, code, errCode)
+		}
+	}
+	if got := ls.checks.Load(); got != maxFails {
+		t.Fatalf("锁定期内不应再跑凭据校验：累计 %d 次，期望仍为 %d", got, maxFails)
+	}
+	// IP 失败计数 = 5 次错误密码 + 3 次锁定期内的尝试 = 8，已达 IP 上限：
+	// 同一 IP 换个用户名也被 IP 限流拒绝，说明锁定期内的尝试计入了 IP 限流。
+	if code, errCode := ls.login(t, ip, "someone-else", "whatever"); code != http.StatusTooManyRequests || errCode != codeAuthIPRateLimited {
+		t.Fatalf("锁定期内的尝试应计入 IP 限流：期望 429 %s，得到 %d %q", codeAuthIPRateLimited, code, errCode)
+	}
+	if got := ls.checks.Load(); got != maxFails {
+		t.Fatalf("IP 限流拒绝也不应跑凭据校验：累计 %d 次", got)
+	}
+}
+
+// 锁定期内被拒的尝试不续期：初次锁定到期后，正确密码即可登录。
+func TestLockedAttemptDoesNotExtendLock(t *testing.T) {
+	ls := newLockoutTestServer(t, Options{})
+	const ip = "203.0.113.90"
+
+	for i := range maxFails {
+		if code, _ := ls.login(t, ip, "admin", "wrong-password"); code != http.StatusUnauthorized {
+			t.Fatalf("第 %d 次错误密码应 401，得到 %d", i+1, code)
+		}
+	}
+	ls.clock.Advance(10 * time.Minute)
+	if code, _ := ls.login(t, ip, "admin", "wrong-password"); code != http.StatusTooManyRequests {
 		t.Fatalf("锁定期内错误密码应 429，得到 %d", code)
 	}
-	// 锁定还剩 5 分钟时再输错一次：修法若在 locked 分支计数/续期，会把 until 推到 25 分钟。
-	clock.Advance(10 * time.Minute)
-	if code := hit("wrong-password"); code != http.StatusTooManyRequests {
-		t.Fatalf("锁定期内错误密码应 429，得到 %d", code)
+	if code, _ := ls.login(t, ip, "admin", "admin-password-123"); code != http.StatusTooManyRequests {
+		t.Fatalf("锁定期内正确密码也应 429，得到 %d", code)
 	}
-	clock.Advance(6 * time.Minute) // 已越过初次锁定的到期时间（t+15m）
-	if code := hit("admin-password-123"); code != http.StatusOK {
+	ls.clock.Advance(6 * time.Minute) // 已越过初次锁定的到期时间（t+15m）
+	if code, _ := ls.login(t, ip, "admin", "admin-password-123"); code != http.StatusOK {
 		t.Fatalf("初次锁定到期后正确密码应登录成功（锁定被续期了才会 429），得到 %d", code)
 	}
 }

@@ -485,7 +485,7 @@ func (s *Server) handleNpmLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := strings.ToLower(strings.TrimSpace(body.Name))
-	// 用户名锁定检查在 s.login 内部、密码校验之后：密码正确的 npm 登录不受锁定影响。
+	// 失败锁定检查在 s.login 里（按用户名 + 来源 IP），与网页登录同一语义。
 	u, ok := s.login(w, r, username, body.Password, "npm")
 	if !ok {
 		return

@@ -78,26 +78,20 @@ func TestLoginErrorCodes(t *testing.T) {
 	ts := newLoginRateLimitServer(t, api.Options{})
 
 	// 密码错误：401 + auth.bad_credentials，中文文案与加 code 之前逐字一致。
-	code, body, _ := loginAttempt(t, ts.URL, "198.51.100.60", "admin", "wrong-password")
+	// 锁定按（用户名, 来源 IP）计数，所以这里 5 次失败都从同一个 IP 发出。
+	ip := "198.51.100.61"
+	code, body, _ := loginAttempt(t, ts.URL, ip, "admin", "wrong-password")
 	expect(t, "密码错误", code, http.StatusUnauthorized, body)
 	checkErr(t, "密码错误", body, "用户名或密码错误", "auth.bad_credentials", nil)
 
-	// 同一用户名连续失败 5 次后锁定；第 6 次仍然输错密码才 429
-	// （锁定期内密码正确必须放行，见 TestLockedUsernameCorrectPasswordIsNotDenied）。
-	ip := "198.51.100.61"
+	// 同一用户名从同一 IP 连续失败 5 次后锁定：429 + auth.too_many_attempts + minutes=15。
 	for i := 2; i <= 5; i++ {
 		code, body, _ = loginAttempt(t, ts.URL, ip, "admin", "wrong-password")
 		expect(t, "连续密码错误", code, http.StatusUnauthorized, body)
 	}
-	code, body, header := loginAttempt(t, ts.URL, "198.51.100.63", "admin", "wrong-password")
+	code, body, _ = loginAttempt(t, ts.URL, ip, "admin", "admin-password-123")
 	expect(t, "用户名锁定", code, http.StatusTooManyRequests, body)
 	checkErr(t, "用户名锁定", body, "失败次数过多，请 15 分钟后再试", "auth.too_many_attempts", map[string]any{"minutes": 15})
-	if retry, err := strconv.Atoi(header.Get("Retry-After")); err != nil || retry < 1 || retry > 900 {
-		t.Errorf("用户名锁定的 Retry-After 应是 1..900 的秒数，得到 %q（%v）", header.Get("Retry-After"), err)
-	}
-	// 锁定期内用正确密码登录：放行（修复前这里被全局锁定挡成 429，构成登录 DoS）。
-	code, body, _ = loginAttempt(t, ts.URL, "198.51.100.64", "admin", "admin-password-123")
-	expect(t, "锁定期内正确密码", code, http.StatusOK, body)
 
 	// 没有会话：401 + auth.login_required。
 	anon := newClient(t, ts.URL)
