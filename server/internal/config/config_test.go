@@ -615,3 +615,30 @@ func TestParseByteSize(t *testing.T) {
 		}
 	}
 }
+
+func TestLLMMaxInflightPerUser(t *testing.T) {
+	setRequiredEnv(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LLMMaxInflightPerUser != 8 {
+		t.Fatalf("默认应为 8，得到 %d", c.LLMMaxInflightPerUser)
+	}
+	for v, want := range map[string]int{"3": 3, "0": 0, "off": 0, "false": 0} {
+		t.Setenv("DSH_EE_LLM_MAX_INFLIGHT_PER_USER", v)
+		c, err := Load()
+		if err != nil {
+			t.Fatalf("%q: %v", v, err)
+		}
+		if c.LLMMaxInflightPerUser != want {
+			t.Fatalf("%q 应得到 %d，得到 %d", v, want, c.LLMMaxInflightPerUser)
+		}
+	}
+	for _, v := range []string{"-1", "abc"} {
+		t.Setenv("DSH_EE_LLM_MAX_INFLIGHT_PER_USER", v)
+		if _, err := Load(); err == nil {
+			t.Fatalf("%q 应让启动失败", v)
+		}
+	}
+}

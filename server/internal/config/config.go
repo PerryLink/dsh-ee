@@ -58,6 +58,9 @@ type Config struct {
 	// API 客户端（client_credentials）的每 IP 每分钟签发次数（DSH_EE_CLIENT_TOKEN_PER_MINUTE）；
 	// 默认 120，0 或 off 关闭。只防用错误 secret 撞库 / 刷库，正常集成远低于这个量。
 	ClientTokenPerMinute int
+	// 设了月度额度（账号或令牌）的 LLM 请求，同一账号同时允许的在途数
+	// （DSH_EE_LLM_MAX_INFLIGHT_PER_USER）；默认 8，0 或 off 关闭。不限额的账号不受约束。
+	LLMMaxInflightPerUser int
 	// DeepSeek FIM / Chat Prefix beta 透传（/beta/*）选用的上游：vendor=deepseek 的 provider
 	// name 或 id（DSH_EE_DEEPSEEK_PROVIDER）。为空时取优先级最高的启用 DeepSeek 上游；
 	// 找不到可用上游时 /beta/* 返回 503，不会跨厂商转发。见 server/internal/api/beta_completions.go。
@@ -178,14 +181,15 @@ func Load() (*Config, error) {
 		RateLimitPerMinute:     60,
 		// npm 限流与缓存上限默认关闭（0），由运维按需开启：见 DSH_EE_NPM_RATE_LIMIT /
 		// DSH_EE_NPM_CACHE_MAX_BYTES。按需回源并发闸门默认开启：16 个名额，满员排队最多 60s。
-		NpmFetchConcurrency:  16,
-		NpmFetchQueueTimeout: 60 * time.Second,
-		ClientTokenPerMinute: 120,
-		DataDir:              getenv("DSH_EE_DATA_DIR", "./data"),
-		PublicURL:            strings.TrimRight(os.Getenv("DSH_EE_PUBLIC_URL"), "/"),
-		DBWait:               2 * time.Minute,
-		BackgroundLease:      true,
-		BackgroundLeaseTTL:   90 * time.Second,
+		NpmFetchConcurrency:   16,
+		NpmFetchQueueTimeout:  60 * time.Second,
+		LLMMaxInflightPerUser: 8,
+		ClientTokenPerMinute:  120,
+		DataDir:               getenv("DSH_EE_DATA_DIR", "./data"),
+		PublicURL:             strings.TrimRight(os.Getenv("DSH_EE_PUBLIC_URL"), "/"),
+		DBWait:                2 * time.Minute,
+		BackgroundLease:       true,
+		BackgroundLeaseTTL:    90 * time.Second,
 		// 刷新令牌的默认参数：access 1 小时、refresh 空闲 30 天、族绝对 180 天、宽限严格。
 		RefreshAccessTTL: time.Hour,
 		RefreshTokenTTL:  30 * 24 * time.Hour,
@@ -394,6 +398,18 @@ func Load() (*Config, error) {
 				return nil, fmt.Errorf("DSH_EE_CLIENT_TOKEN_PER_MINUTE 要是正整数（次/分钟），或 0/off 关闭")
 			}
 			c.ClientTokenPerMinute = n
+		}
+	}
+	if v := os.Getenv("DSH_EE_LLM_MAX_INFLIGHT_PER_USER"); v != "" {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "off", "false":
+			c.LLMMaxInflightPerUser = 0
+		default:
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || n < 0 {
+				return nil, fmt.Errorf("DSH_EE_LLM_MAX_INFLIGHT_PER_USER 要是正整数（每账号在途请求数），或 0/off 关闭")
+			}
+			c.LLMMaxInflightPerUser = n
 		}
 	}
 	c.DeepSeekBetaProvider = strings.TrimSpace(os.Getenv("DSH_EE_DEEPSEEK_PROVIDER"))

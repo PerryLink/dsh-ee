@@ -221,6 +221,8 @@ func run(log *slog.Logger) error {
 		NpmFetchQueueTimeout: npmFetchQueueTimeout(cfg.NpmFetchQueueTimeout),
 		// API 客户端 client_credentials 每 IP 每分钟签发次数；默认 120，可用 DSH_EE_CLIENT_TOKEN_PER_MINUTE 调整或关闭
 		ClientTokenPerMinute: cfg.ClientTokenPerMinute,
+		// 设了额度的账号同时在途的 LLM 请求数；默认 8，可用 DSH_EE_LLM_MAX_INFLIGHT_PER_USER 调整或关闭
+		LLMMaxInflightPerUser: cfg.LLMMaxInflightPerUser,
 		// FIM / Chat Prefix 只转发给这个 vendor=deepseek 的启用上游；留空自动挑唯一一个
 		DeepSeekBetaProvider:   cfg.DeepSeekBetaProvider,
 		LoginIPLimit:           cfg.LoginIPLimit,

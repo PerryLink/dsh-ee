@@ -99,6 +99,10 @@ type Options struct {
 	NpmFetchQueueTimeout time.Duration
 	// 限流窗口，默认 1 分钟；只给自动化测试缩短用。
 	RateLimitWindow time.Duration
+	// 设了月度额度（账号或令牌）的请求，同一账号同时允许的在途 LLM 请求数；0 表示关闭。
+	// 线上默认由 config 的 DSH_EE_LLM_MAX_INFLIGHT_PER_USER 给 8；不限额的请求不受约束。
+	// 见 llm_inflight.go：它把「并发 × max_tokens 预留」的残余超额收住。
+	LLMMaxInflightPerUser int
 	// 允许用 iframe 嵌入网页的宿主 origin（DSH_EE_EMBED_ORIGINS）；为空时只允许同站。
 	// 只由 config 解析、校验后传进来，见 security_headers.go。
 	EmbedOrigins []string
@@ -269,7 +273,7 @@ type Server struct {
 	// OIDC 登录：发现配置与公钥缓存（一次性 state/PKCE 在共享表 ephemeral_states 里）
 	oidcOnce   sync.Once
 	oidcClient *oidc.Client
-	// LLM 网关的每用户在途请求闸与预留 token 记账（零值可用，见 llm_inflight.go）。
+	// LLM 网关的额度预留与每用户在途请求闸（按账号 / 令牌分片加锁，零值可用，见 llm_inflight.go）。
 	// 放在 Server 上而不是包级变量，测试/多实例各自独立。
 	llmInflight llmInflight
 }

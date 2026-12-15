@@ -7,7 +7,8 @@ package api_test
 // 一个数量级（N 个 max_tokens=32768 的请求就能吃掉十几倍额度）。这里覆盖修完后的
 // 三条不变量：
 //  1. 放行时把「在途请求声明的 max_tokens」计入额度，超出的请求在转发上游之前 429；
-//  2. 每用户有在途并发上限，超出的请求 429；
+//  2. 设了额度的账号有在途并发上限（Options.LLMMaxInflightPerUser），超出的请求 429；
+//     不限额账号不受约束；
 //  3. 预留只存在进程内，请求结束（成功 / 上游失败 / 客户端断开）都会释放，
 //     不写进 usage_logs，也不影响 admin/me 的月度余额展示（MonthTokensByUser /
 //     TokenMonthUsage 仍只统计真实用量）。
@@ -345,8 +346,10 @@ func TestLLMInflightPerUserCap(t *testing.T) {
 		<-release
 		writeQuotaUsage(w, 0, 15)
 	})
-	f := newAnthropicFixtureVendor(t, up, "", nil)
-	u := f.user(t, "quota-inflight-cap", nil) // nil：账号额度不限额
+	f := newAnthropicFixtureVendor(t, up, "", func(o *api.Options) { o.LLMMaxInflightPerUser = inflight })
+	// 并发闸只对设了额度的账号生效：给一个足够大的额度，让判定只受并发闸约束。
+	limit := int64(1_000_000)
+	u := f.user(t, "quota-inflight-cap", &limit)
 	token := "ee_at_q_inflight"
 	f.token(t, u.ID, token, []string{rbac.ScopeModels}, nil, nil)
 
@@ -380,6 +383,37 @@ func TestLLMInflightPerUserCap(t *testing.T) {
 	// 名额释放：在途请求都结束后，同一账号再发请求应恢复 200。
 	code, body := newClient(t, f.ts.URL).do("POST", "/v1/chat/completions", quotaRequestBody(0), bearer(token))
 	expect(t, "在途名额释放后的请求", code, http.StatusOK, body)
+}
+
+// TestLLMInflightCapSkipsUnlimited 覆盖并发闸只对设了额度的请求生效：账号与令牌都不限额时，
+// 即便开了并发闸，同一账号的并发请求也全部放行。
+func TestLLMInflightCapSkipsUnlimited(t *testing.T) {
+	const calls = 6
+	var hits atomic.Int32
+	release := make(chan struct{})
+	releaseAll := sync.OnceFunc(func() { close(release) })
+	up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-release
+		writeQuotaUsage(w, 0, 15)
+	})
+	f := newAnthropicFixtureVendor(t, up, "", func(o *api.Options) { o.LLMMaxInflightPerUser = 2 })
+	u := f.user(t, "quota-inflight-unlimited", nil) // nil：账号不限额
+	token := "ee_at_q_inflight_unl"
+	f.token(t, u.ID, token, []string{rbac.ScopeModels}, nil, nil)
+
+	var nonOK atomic.Int32
+	results := startQuotaCalls(f.ts.URL, token, calls, 0, &nonOK)
+	ok := waitQuotaSettled(&hits, &nonOK, calls, 10*time.Second)
+	got, denied := hits.Load(), nonOK.Load()
+	releaseAll()
+	all := collectQuotaCalls(t, results)
+	if !ok || got != calls || denied != 0 {
+		t.Fatalf("不限额账号不应受并发闸约束：上游收到 %d 个、非 200 %d 个，期望 %d / 0", got, denied, calls)
+	}
+	if n := countQuotaStatus(t, all, http.StatusOK); n != calls {
+		t.Fatalf("成功 %d 个，期望 %d", n, calls)
+	}
 }
 
 // TestLLMQuotaReservationReleased 覆盖预留的释放路径：上游失败与客户端断开都不能把

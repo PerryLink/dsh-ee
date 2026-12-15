@@ -242,15 +242,16 @@ func requestedMaxTokens(body map[string]any) int64 {
 // 生成参数（max_tokens / n）的校验在调用前由各端点自己完成：OpenAI 网关用
 // completionLimitError，Anthropic 端点在转换请求时校验。
 //
-// 返回的 lease 由调用方用 defer lease.release() 释放。请求结束路径（成功、失败、
-// 流式中断、客户端断开）都必须覆盖，否则并发闸与额度预留会泄漏。
+// 返回的 lease 由调用方用 defer lease.release() 释放（不限额的请求 lease 为 nil，
+// release 是空操作）。请求结束路径（成功、失败、流式中断、客户端断开）都必须覆盖，
+// 否则并发闸与额度预留会泄漏；release 必须晚于 recordUsage，见 llm_inflight.go。
 func (s *Server) checkLLMQuota(w http.ResponseWriter, r *http.Request, k *Principal, quota *store.UserQuota, maxTokens int64, writeErr llmErrWriter) (*llmQuotaLease, bool) {
-	lease, status, typ, code, msg := s.reserveLLMQuota(r, k, quota, maxTokens)
-	if lease != nil {
-		return lease, true
+	lease, rej := s.reserveLLMQuota(r, k, quota, maxTokens)
+	if rej != nil {
+		writeErr(rej.status, rej.typ, rej.code, rej.message)
+		return nil, false
 	}
-	writeErr(status, typ, code, msg)
-	return nil, false
+	return lease, true
 }
 
 // loadModelCandidates 读对外模型的候选线路；出错或没有线路时已经按 writeErr 写好响应。
