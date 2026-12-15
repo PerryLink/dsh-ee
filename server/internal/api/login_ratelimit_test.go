@@ -113,7 +113,7 @@ func TestLoginIPRateLimitIsolatesIPs(t *testing.T) {
 	}
 }
 
-// 只有「用户名或密码错误」计数：登录成功、格式错误、用户名锁定都不增加 IP 失败次数。
+// 只有「用户名或密码错误」（以及锁定期内被拒的尝试）计数：登录成功、格式错误都不增加 IP 失败次数。
 func TestLoginIPRateLimitOnlyCountsBadCredentials(t *testing.T) {
 	ts := newLoginRateLimitServer(t, api.Options{LoginIPLimit: 2, LoginIPWindow: 15 * time.Minute})
 	ip := "198.51.100.20"
@@ -163,7 +163,7 @@ func TestLoginIPRateLimitWindowResets(t *testing.T) {
 	}
 }
 
-// 用户名锁仍然生效；/metrics 统计密码错误、IP 限流与用户名锁定三种计数。
+// 同一（用户名, IP）的锁仍然生效且先于 IP 限流判定；/metrics 统计密码错误、IP 限流与用户名锁定三种计数。
 func TestLoginRateLimitMetrics(t *testing.T) {
 	ts := newLoginRateLimitServer(t, api.Options{LoginIPLimit: 5, LoginIPWindow: 15 * time.Minute, Metrics: true, Version: "test"})
 	ip := "198.51.100.40"

@@ -485,9 +485,7 @@ func (s *Server) handleNpmLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := strings.ToLower(strings.TrimSpace(body.Name))
-	if s.usernameLocked(w, username) {
-		return
-	}
+	// 失败锁定检查在 s.login 里（按用户名 + 来源 IP），与网页登录同一语义。
 	u, ok := s.login(w, r, username, body.Password, "npm")
 	if !ok {
 		return

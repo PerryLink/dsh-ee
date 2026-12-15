@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,11 +140,22 @@ func createSuperAdmin(ctx context.Context, st *store.Store, username, password s
 	return u, nil
 }
 
-// ---- 登录限流：同一用户名 15 分钟内连续失败 5 次即锁定 15 分钟 ----
+// ---- 登录限流：同一（用户名, 来源 IP）15 分钟内连续失败 5 次即锁定 15 分钟 ----
+//
+// 网页 / npm 登录的锁按 loginLockKey(用户名, IP) 计数，而不是只按用户名全局计数：
+// 全局锁让任何未认证者都能用 5 个错误密码把已知用户名（如 admin）锁住，合法用户从
+// 自己的 IP 也登不进来。按（用户名, IP）计数后，攻击者只能锁住自己那条来源，
+// 换 IP 猜同一用户名则仍受每 IP 的 loginIPLimiter 约束。
+//
+// 锁定期间 fail() 不再累加、也不延长到期时间，否则每次被拒的尝试都会把 until 续到
+// now+lockFor，锁可以被无限续期；到期后从零计数。管理模式提权（admin_mode.go）用
+// "elevate:"+用户名 作 key，只有持有效会话的本人能触发，沿用同一套计数。
 
 type loginLimiter struct {
 	mu    sync.Mutex
 	fails map[string]*failState
+	// now 可替换，测试里用假时钟验证锁定到期与续期语义。
+	now func() time.Time
 }
 
 type failState struct {
@@ -158,21 +170,41 @@ const (
 	lockFor    = 15 * time.Minute
 )
 
-func newLoginLimiter() *loginLimiter { return &loginLimiter{fails: map[string]*failState{}} }
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{fails: map[string]*failState{}, now: time.Now}
+}
 
-func (l *loginLimiter) locked(user string) bool {
+// lockRemaining 返回该用户名锁定的剩余时间；不在锁定窗口内返回 0。
+func (l *loginLimiter) lockRemaining(user string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	f := l.fails[user]
-	return f != nil && time.Now().Before(f.until)
+	if f == nil {
+		return 0
+	}
+	d := f.until.Sub(l.now())
+	if d <= 0 {
+		return 0
+	}
+	return d
+}
+
+func (l *loginLimiter) locked(user string) bool {
+	return l.lockRemaining(user) > 0
 }
 
 func (l *loginLimiter) fail(user string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	t := time.Now()
+	t := l.now()
 	f := l.fails[user]
-	if f == nil || t.Sub(f.first) > failWindow {
+	// 锁定窗口内不再计数：既不延长锁定，也不改变到期时间。
+	if f != nil && !f.until.IsZero() && t.Before(f.until) {
+		return
+	}
+	// 锁定已到期或失败窗口已过：从零开始计数。否则锁定到期后的一次错误就会
+	// 接着旧的失败次数立刻把用户名重新锁上。
+	if f == nil || t.Sub(f.first) > failWindow || (!f.until.IsZero() && !t.Before(f.until)) {
 		f = &failState{first: t}
 		l.fails[user] = f
 	}
@@ -203,12 +235,22 @@ type loginReq struct {
 	Password string `json:"password"`
 }
 
-// usernameLocked 检查同一用户名的失败锁定；命中时写 429 并计入 /metrics，调用方直接返回。
-func (s *Server) usernameLocked(w http.ResponseWriter, username string) bool {
-	if !s.limiter.locked(username) {
+// loginLockKey 是登录失败锁定的计数 key：用户名（已小写）+ 来源 IP。IP 里不会出现
+// NUL，用它分隔不会与别的用户名 / IP 组合撞车，也不会与 "elevate:" 前缀的 key 撞车。
+func loginLockKey(username, ip string) string {
+	return username + "\x00" + ip
+}
+
+// usernameLocked 检查（用户名, IP）的失败锁定。login 在密码校验之前调用它：锁定期内
+// 无论密码对错都直接 429（带 Retry-After），不跑 bcrypt / LDAP，也不调用
+// limiter.fail（不续期）。命中计入 /metrics，调用方直接返回。
+func (s *Server) usernameLocked(w http.ResponseWriter, key string) bool {
+	remaining := s.limiter.lockRemaining(key)
+	if remaining <= 0 {
 		return false
 	}
 	s.loginUsernameLimited.Add(1)
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(remaining)))
 	// 文案里的 15 分钟与 lockFor 一致；params 给前端多语言文案插值用。
 	writeErrCode(w, http.StatusTooManyRequests, codeAuthTooManyAttempts,
 		map[string]any{"minutes": int(lockFor / time.Minute)}, "失败次数过多，请 15 分钟后再试")
@@ -221,9 +263,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := strings.ToLower(strings.TrimSpace(req.Username))
-	if s.usernameLocked(w, username) {
-		return
-	}
 	u, ok := s.login(w, r, username, req.Password, "web")
 	if !ok {
 		return
@@ -264,6 +303,14 @@ func (s *Server) startWebSession(w http.ResponseWriter, r *http.Request, u *stor
 // login 验证密码并处理限流、审计与错误响应；失败时已写好响应，返回 false。via 是 web / npm。
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, via string) (*store.User, bool) {
 	ip := s.clientIP(r)
+	lockKey := loginLockKey(username, ip)
+	// （用户名, IP）处于锁定期：在密码校验之前拒绝，正确密码也不放行，省掉 bcrypt / LDAP。
+	// 这次被拒的尝试仍计入按 IP 的失败限流，锁定期内的猜测不能绕开 IP 计数；
+	// 但不调用 limiter.fail，锁定不会被续期。
+	if s.usernameLocked(w, lockKey) {
+		s.loginIPLimiter.fail(ip)
+		return nil, false
+	}
 	// 同一出口 IP 失败次数过多时直接拒绝，省掉后面昂贵的密码校验。
 	if retry, blocked := s.loginIPLimiter.blocked(ip); blocked {
 		s.loginIPLimited.Add(1)
@@ -271,12 +318,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 			map[string]any{"retry_after": retryAfterSeconds(retry)}, "登录失败次数过多，请稍后再试")
 		return nil, false
 	}
+	if s.credentialCheckHook != nil {
+		s.credentialCheckHook()
+	}
 	u, err := s.authenticate(r.Context(), username, password)
 	switch {
 	case errors.Is(err, errBadCredentials):
 		s.loginFailures.Add(1)
 		s.loginIPLimiter.fail(ip)
-		s.limiter.fail(username)
+		s.limiter.fail(lockKey)
 		s.auditAs(r, nil, auditLoginFailed, username, map[string]any{"via": via})
 		writeErrCode(w, http.StatusUnauthorized, codeAuthBadCredentials, nil, err.Error())
 		return nil, false
@@ -291,7 +341,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 		s.internalErr(w, r, err)
 		return nil, false
 	}
-	s.limiter.reset(username)
+	s.limiter.reset(lockKey)
 	if err := s.store.TouchLogin(r.Context(), u.ID); err != nil {
 		s.log.Warn("记录登录时间失败", "err", err)
 	}

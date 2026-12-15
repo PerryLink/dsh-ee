@@ -186,6 +186,9 @@ type Server struct {
 	deviceTokenRate       *ipRate
 	// client_credentials 的每 IP 限流；nil 表示关闭（见 clients.go）
 	clientTokenRate *ipRate
+	// credentialCheckHook 仅供测试：login 每次真正去校验密码（bcrypt / LDAP）之前调用，
+	// 用来断言锁定期内的请求没有跑凭据校验。生产环境为 nil。
+	credentialCheckHook func()
 	// 启动时间、登录计数与嵌入拒绝计数，只给 /metrics 用
 	startedAt            time.Time
 	loginFailures        atomic.Uint64
