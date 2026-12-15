@@ -173,6 +173,12 @@ function parseYaml(text, label = "YAML") {
 const workflowText = readFileSync(WORKFLOW_FILE, "utf8");
 const workflow = parseYaml(workflowText, "release.yml");
 
+// 按 action 名匹配步骤，不绑定具体主版本：版本固定格式由「所有第三方 action 固定到主版本」一项单独校验，
+// 这样 Dependabot 升级 action 主版本时不必同步改这里。
+function usesAction(step, name) {
+  return typeof step.uses === "string" && step.uses.startsWith(`${name}@`);
+}
+
 function stepsOf(job) {
   return Array.isArray(job?.steps) ? job.steps : [];
 }
@@ -222,7 +228,7 @@ test("validate job 只读：脚本自测 + 已提交快照校验 + 文档检查�
   const job = workflow.jobs.validate;
   assert.equal(job.if, "github.event_name == 'pull_request'");
   assert.equal(job["runs-on"], "ubuntu-latest");
-  const node = stepsOf(job).find((step) => step.uses === "actions/setup-node@v5");
+  const node = stepsOf(job).find((step) => usesAction(step, "actions/setup-node"));
   assert.equal(node.with["node-version"], 22);
   const script = runScript(stepsOf(job));
   assert.match(script, /node --test/);
@@ -244,11 +250,11 @@ test("release job：tag 触发、写权限、检出完整历史与 tag", () => {
   assert.equal(job.if, "github.event_name == 'push'");
   assert.equal(job["runs-on"], "ubuntu-latest");
   assert.equal(job.permissions.contents, "write");
-  const checkout = stepsOf(job).find((step) => step.uses === "actions/checkout@v5");
+  const checkout = stepsOf(job).find((step) => usesAction(step, "actions/checkout"));
   assert.ok(checkout, "release job 缺少 actions/checkout");
   assert.equal(checkout.with["fetch-depth"], 0, "打 tag 的 checkout 必须 fetch-depth: 0（tag 校验与 release notes 需要）");
   assert.ok(
-    stepsOf(job).some((step) => step.uses === "actions/setup-go@v6"),
+    stepsOf(job).some((step) => usesAction(step, "actions/setup-go")),
     "release job 缺少 setup-go",
   );
 });
@@ -312,7 +318,7 @@ test("release 流程顺序：校验 tag → 构建 → 二进制版本 → 快�
 
 test("release job 上传 artifact，不承担 registry 发布", () => {
   const job = workflow.jobs.release;
-  const upload = stepsOf(job).find((step) => step.uses === "actions/upload-artifact@v4");
+  const upload = stepsOf(job).find((step) => usesAction(step, "actions/upload-artifact"));
   assert.ok(upload, "缺少 upload-artifact");
   assert.equal(upload.with.name, "release-${{ github.ref_name }}");
   assert.equal(upload.with.path, "dist/");
@@ -347,13 +353,13 @@ test("image workflow 校验 tag 后用内置 token 发布多架构镜像", () =>
   assert.equal(imageWorkflow.on.workflow_dispatch.inputs.tag.required, true);
   assert.deepEqual(imageWorkflow.permissions, { contents: "read", packages: "write" });
   const steps = imageWorkflow.jobs.image.steps;
-  const checkout = steps.find((step) => step.uses === "actions/checkout@v5");
+  const checkout = steps.find((step) => usesAction(step, "actions/checkout"));
   assert.equal(checkout.with["fetch-depth"], 0);
   assert.equal(checkout.with.ref, "refs/tags/${{ inputs.tag || github.ref_name }}");
   const verify = steps.findIndex((step) => step.run?.includes("verify-tag.mjs"));
   assert.ok(verify >= 0);
   assert.match(steps[verify].run, /--ref origin\/main/);
-  const build = steps.findIndex((step) => step.uses === "docker/build-push-action@v6");
+  const build = steps.findIndex((step) => usesAction(step, "docker/build-push-action"));
   assert.ok(build > verify);
   assert.equal(steps[build].with.platforms, "linux/amd64,linux/arm64");
   assert.equal(steps[build].with.push, true);
@@ -361,9 +367,9 @@ test("image workflow 校验 tag 后用内置 token 发布多架构镜像", () =>
   for (const label of ["source", "version", "revision"]) {
     assert.ok(steps[build].with.labels.includes(`org.opencontainers.image.${label}=`));
   }
-  assert.ok(steps.some((step) => step.uses === "docker/setup-qemu-action@v3"));
-  assert.ok(steps.some((step) => step.uses === "docker/setup-buildx-action@v3"));
-  assert.equal(steps.find((step) => step.uses === "docker/login-action@v3").with.password, "${{ secrets.GITHUB_TOKEN }}");
+  assert.ok(steps.some((step) => usesAction(step, "docker/setup-qemu-action")));
+  assert.ok(steps.some((step) => usesAction(step, "docker/setup-buildx-action")));
+  assert.equal(steps.find((step) => usesAction(step, "docker/login-action")).with.password, "${{ secrets.GITHUB_TOKEN }}");
   for (const step of steps.filter((step) => step.uses)) assert.match(step.uses, /@v\d+$/);
 });
 
