@@ -34,6 +34,8 @@ var (
 type Error struct {
 	Status int
 	Msg    string
+	// RetryAfter 非零时，HTTP 层带上 Retry-After 头（秒）。
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -60,6 +62,9 @@ type Service struct {
 	// 请求触发的按需回源 tarball 并发上限；0 表示用默认值（defaultOnDemandMirrors）。
 	// 同步/预载任务不受这个限制（它们有 syncGate），已缓存内容直接读盘也不占用名额。
 	MaxOnDemandConcurrency int
+	// 名额满时排队等待的最长时间；超时（或排队人数也满）回 503 + Retry-After。
+	// 0 表示不排队、满员立即 503。NewService 默认 defaultOnDemandWait（60s）。
+	OnDemandWait time.Duration
 	// npm 缓存（blobs 目录）总字节上限；0 表示不限。超限时拒绝新的写盘
 	// （上游回源、同步预载、发布、离线导入），已缓存 / 已上架的 tarball 照常可读
 	// （不会为了腾空间删除现有内容）。
@@ -83,6 +88,7 @@ func NewService(st *store.Store, blobs *Blobs, up *Upstream, settings func(conte
 		MaxSyncJobs:            defaultMaxSyncJobs,
 		MaxSyncJobsPerUser:     defaultMaxSyncJobsPerUser,
 		MaxOnDemandConcurrency: defaultOnDemandMirrors,
+		OnDemandWait:           defaultOnDemandWait,
 		FeedURL:                "https://api.dshfind.com/market/dsh-index.json",
 		gate:                   newSyncGate(),
 	}
@@ -257,10 +263,14 @@ func (s *Service) Tarball(ctx context.Context, name, version string) (*os.File, 
 	if uv == nil || (uv.Parsed.IsPlugin && pluginNeedsReview(set)) {
 		return nil, nil, ErrNotFound
 	}
-	// 按需回源的全局并发上限：满员时立即拒绝，避免一个员工令牌循环请求不同大包/版本
-	// 就同时拉起任意多个上游下载。已缓存版本在上面已经直接返回，不会走到这里。
-	if !s.onDemand.acquire(s.MaxOnDemandConcurrency) {
-		return nil, nil, errf(503, "Too many tarballs are being fetched from upstream at the same time (at most %d); wait a moment and retry — npm retries automatically", s.onDemand.limit(s.MaxOnDemandConcurrency))
+	// 按需回源的全局并发上限：满员时有界排队，等太久或队列也满才拒绝，避免一个员工令牌
+	// 循环请求不同大包/版本就同时拉起任意多个上游下载。已缓存版本在上面已经直接返回，不会走到这里。
+	if err := s.onDemand.acquire(ctx, s.MaxOnDemandConcurrency, s.OnDemandWait); err != nil {
+		return nil, nil, &Error{
+			Status:     503,
+			Msg:        fmt.Sprintf("Too many tarballs are being fetched from upstream at the same time (at most %d); retry shortly — npm retries automatically", onDemandLimit(s.MaxOnDemandConcurrency)),
+			RetryAfter: onDemandRetryAfter,
+		}
 	}
 	nv, err := s.mirror(ctx, name, uv, store.StatusPublished, nil, false)
 	s.onDemand.release()

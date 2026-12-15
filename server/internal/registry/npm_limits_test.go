@@ -25,8 +25,8 @@ import (
 )
 
 // 这两个测试覆盖审计里的「npm 按需缓存无上限」：
-//  1. 按需回源 tarball 有全局并发上限，超出的请求直接 503（不排队、不发起上游下载），
-//     已缓存内容直接读盘、不占名额；
+//  1. 按需回源 tarball 有全局并发上限，超出的请求先有界排队，等待超时或队列满才 503
+//     （带 Retry-After、不发起上游下载），已缓存内容直接读盘、不占名额；
 //  2. blobs 目录有总量上限，超限时在写盘之前拒绝新的回源，已缓存内容仍可读。
 
 // fakeNpmUpstream 是只服务 packument 与 tarball 的假上游。
@@ -174,14 +174,15 @@ func waitEntered(t *testing.T, upstream *fakeNpmUpstream) {
 	}
 }
 
-// N+1 个按需 tarball 请求：只有 N 个能进入上游下载，多出来的立即 503；
-// 已缓存内容直接读盘，不占按需回源名额。
+// 关闭排队（OnDemandWait=0）时，N+1 个按需 tarball 请求：只有 N 个能进入上游下载，
+// 多出来的立即 503；已缓存内容直接读盘，不占按需回源名额。
 func TestNpmOnDemandTarballConcurrencyLimit(t *testing.T) {
 	up := newFakeNpmUpstream(t)
 	up.add(t, "conc-a", "1.0.0")
 	up.add(t, "conc-b", "1.0.0")
 	svc := newMirrorService(t, up)
 	svc.MaxOnDemandConcurrency = 1
+	svc.OnDemandWait = 0
 	ctx := context.Background()
 
 	gate := make(chan struct{})
@@ -251,11 +252,162 @@ func TestNpmOnDemandTarballConcurrencyLimit(t *testing.T) {
 	}
 	gotSecond.file.Close()
 
-	svc.onDemand.mu.Lock()
-	running := svc.onDemand.running
-	svc.onDemand.mu.Unlock()
-	if running != 0 {
+	if running := svc.onDemand.inUse(); running != 0 {
 		t.Fatalf("所有请求结束后闸门名额应全部释放，仍有 %d 个", running)
+	}
+}
+
+// 默认行为：名额满时排队而不是立即 503，前一个下载结束后排队的请求接着回源成功。
+func TestNpmOnDemandTarballQueuesThenServes(t *testing.T) {
+	up := newFakeNpmUpstream(t)
+	up.add(t, "queue-a", "1.0.0")
+	up.add(t, "queue-b", "1.0.0")
+	svc := newMirrorService(t, up)
+	svc.MaxOnDemandConcurrency = 1
+	svc.OnDemandWait = 30 * time.Second
+	ctx := context.Background()
+
+	gate := make(chan struct{})
+	up.setGate(gate)
+	unblock := unblockChannel(gate)
+	t.Cleanup(unblock)
+
+	type result struct {
+		file *os.File
+		err  error
+	}
+	first := make(chan result, 1)
+	go func() {
+		f, _, err := svc.Tarball(ctx, "queue-a", "1.0.0")
+		first <- result{f, err}
+	}()
+	waitEntered(t, up)
+
+	second := make(chan result, 1)
+	go func() {
+		f, _, err := svc.Tarball(ctx, "queue-b", "1.0.0")
+		second <- result{f, err}
+	}()
+	// 第二个请求应在排队，而不是失败，也还没有请求上游。
+	deadline := time.Now().Add(5 * time.Second)
+	for svc.onDemand.waiting.Load() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("第二个请求没有进入排队")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case r := <-second:
+		t.Fatalf("排队中的请求不该提前返回：%v", r.err)
+	default:
+	}
+	if got := up.tarballCount("queue-b"); got != 0 {
+		t.Fatalf("排队中的请求不该下载上游 tarball，实际 %d 次", got)
+	}
+
+	unblock()
+	for _, ch := range []chan result{first, second} {
+		r := <-ch
+		if r.err != nil {
+			t.Fatalf("排队后应回源成功：%v", r.err)
+		}
+		r.file.Close()
+	}
+	if running := svc.onDemand.inUse(); running != 0 {
+		t.Fatalf("所有请求结束后闸门名额应全部释放，仍有 %d 个", running)
+	}
+}
+
+// 排队超时：等不到名额的请求回 503 + RetryAfter，且没有发起上游下载。
+func TestNpmOnDemandTarballQueueTimeout(t *testing.T) {
+	up := newFakeNpmUpstream(t)
+	up.add(t, "qt-a", "1.0.0")
+	up.add(t, "qt-b", "1.0.0")
+	svc := newMirrorService(t, up)
+	svc.MaxOnDemandConcurrency = 1
+	svc.OnDemandWait = 100 * time.Millisecond
+	ctx := context.Background()
+
+	gate := make(chan struct{})
+	up.setGate(gate)
+	unblock := unblockChannel(gate)
+	t.Cleanup(unblock)
+
+	first := make(chan error, 1)
+	go func() {
+		f, _, err := svc.Tarball(ctx, "qt-a", "1.0.0")
+		if f != nil {
+			f.Close()
+		}
+		first <- err
+	}()
+	waitEntered(t, up)
+
+	start := time.Now()
+	_, _, err := svc.Tarball(ctx, "qt-b", "1.0.0")
+	if waited := time.Since(start); waited < 100*time.Millisecond {
+		t.Fatalf("应先排队等满超时再拒绝，只等了 %v", waited)
+	}
+	wantErrStatus(t, err, 503)
+	var re *Error
+	if errors.As(err, &re) && re.RetryAfter <= 0 {
+		t.Fatal("排队超时的 503 应带 RetryAfter")
+	}
+	if got := up.tarballCount("qt-b"); got != 0 {
+		t.Fatalf("排队超时的请求不该下载上游 tarball，实际 %d 次", got)
+	}
+	unblock()
+	if err := <-first; err != nil {
+		t.Fatalf("占住名额的按需回源应成功：%v", err)
+	}
+}
+
+// 闸门本身（不依赖数据库）：排队人数有上限，队列满立即拒绝；请求取消时放弃排队。
+func TestOnDemandGateBoundedQueue(t *testing.T) {
+	var g onDemandGate
+	ctx := context.Background()
+	if err := g.acquire(ctx, 1, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, onDemandQueueFactor)
+	for i := 0; i < onDemandQueueFactor; i++ {
+		go func() { errs <- g.acquire(waitCtx, 1, time.Minute) }()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for g.waiting.Load() != onDemandQueueFactor {
+		if time.Now().After(deadline) {
+			t.Fatalf("排队人数应到 %d，实际 %d", onDemandQueueFactor, g.waiting.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	start := time.Now()
+	if err := g.acquire(ctx, 1, time.Minute); !errors.Is(err, errOnDemandQueueFull) {
+		t.Fatalf("队列满时应立即拒绝，得到 %v", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("队列满时不该等待")
+	}
+	// 取消排队中的请求：都放弃并退出队列。
+	cancel()
+	for i := 0; i < onDemandQueueFactor; i++ {
+		if err := <-errs; !errors.Is(err, context.Canceled) {
+			t.Fatalf("取消后应返回 context.Canceled，得到 %v", err)
+		}
+	}
+	if g.waiting.Load() != 0 {
+		t.Fatalf("取消后排队人数应归零，实际 %d", g.waiting.Load())
+	}
+	g.release()
+	if g.inUse() != 0 {
+		t.Fatalf("释放后名额应为 0，实际 %d", g.inUse())
+	}
+	// 默认并发上限 16。
+	var d onDemandGate
+	d.init(0)
+	if cap(d.slots) != defaultOnDemandMirrors || defaultOnDemandMirrors != 16 {
+		t.Fatalf("默认并发上限应为 16，得到 %d", cap(d.slots))
 	}
 }
 

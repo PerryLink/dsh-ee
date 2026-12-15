@@ -498,19 +498,40 @@ func TestSecretKeyGeneratedInDataDir(t *testing.T) {
 	}
 }
 
-// npm 源的限流与缓存上限：默认 600 次/分钟、20 GiB；都可用环境变量调整或关闭。
+// npm 源的限流与缓存上限：默认都关闭（0），运维按需开启；回源闸门默认 16 并发、排队 60s。
 func TestNpmLimitsConfig(t *testing.T) {
 	setRequiredEnv(t)
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.NpmRateLimitPerMinute != 600 {
-		t.Fatalf("npm 限流默认应为 600，得到 %d", c.NpmRateLimitPerMinute)
+	if c.NpmRateLimitPerMinute != 0 {
+		t.Fatalf("npm 限流默认应关闭，得到 %d", c.NpmRateLimitPerMinute)
 	}
-	if c.NpmCacheMaxBytes != 20<<30 {
-		t.Fatalf("npm 缓存上限默认应为 20 GiB，得到 %d", c.NpmCacheMaxBytes)
+	if c.NpmCacheMaxBytes != 0 {
+		t.Fatalf("npm 缓存上限默认应关闭，得到 %d", c.NpmCacheMaxBytes)
 	}
+	if c.NpmFetchConcurrency != 16 || c.NpmFetchQueueTimeout != 60*time.Second {
+		t.Fatalf("回源闸门默认应为 16 并发、排队 60s，得到 %d / %v", c.NpmFetchConcurrency, c.NpmFetchQueueTimeout)
+	}
+
+	t.Setenv("DSH_EE_NPM_FETCH_CONCURRENCY", "32")
+	t.Setenv("DSH_EE_NPM_FETCH_QUEUE_TIMEOUT", "2m")
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.NpmFetchConcurrency != 32 || c.NpmFetchQueueTimeout != 2*time.Minute {
+		t.Fatalf("回源闸门环境变量没生效：%d / %v", c.NpmFetchConcurrency, c.NpmFetchQueueTimeout)
+	}
+	for _, off := range []string{"0", "off"} {
+		t.Setenv("DSH_EE_NPM_FETCH_QUEUE_TIMEOUT", off)
+		if c, err = Load(); err != nil || c.NpmFetchQueueTimeout != 0 {
+			t.Fatalf("%q 应关闭排队：%v / %v", off, err, c)
+		}
+	}
+	t.Setenv("DSH_EE_NPM_FETCH_CONCURRENCY", "")
+	t.Setenv("DSH_EE_NPM_FETCH_QUEUE_TIMEOUT", "")
 
 	t.Setenv("DSH_EE_NPM_RATE_LIMIT", "240")
 	t.Setenv("DSH_EE_NPM_CACHE_MAX_BYTES", "512MiB")
@@ -542,11 +563,18 @@ func TestNpmLimitsConfig(t *testing.T) {
 		{"DSH_EE_NPM_RATE_LIMIT", "abc"},
 		{"DSH_EE_NPM_CACHE_MAX_BYTES", "-1"},
 		{"DSH_EE_NPM_CACHE_MAX_BYTES", "20XB"},
+		{"DSH_EE_NPM_FETCH_CONCURRENCY", "0"},
+		{"DSH_EE_NPM_FETCH_CONCURRENCY", "abc"},
+		{"DSH_EE_NPM_FETCH_QUEUE_TIMEOUT", "-1s"},
+		{"DSH_EE_NPM_FETCH_QUEUE_TIMEOUT", "1h"},
+		{"DSH_EE_NPM_FETCH_QUEUE_TIMEOUT", "abc"},
 	} {
 		setRequiredEnv(t)
 		// 先把另一项设回合法值，确保是当前这一项触发的错误。
 		t.Setenv("DSH_EE_NPM_RATE_LIMIT", "600")
 		t.Setenv("DSH_EE_NPM_CACHE_MAX_BYTES", "20GiB")
+		t.Setenv("DSH_EE_NPM_FETCH_CONCURRENCY", "16")
+		t.Setenv("DSH_EE_NPM_FETCH_QUEUE_TIMEOUT", "60s")
 		t.Setenv(tc.key, tc.value)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.key) {
 			t.Errorf("%s=%q 应报错，得到 %v", tc.key, tc.value, err)

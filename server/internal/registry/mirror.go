@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hikariming/dsh-ee/server/internal/store"
@@ -160,42 +161,90 @@ func (g *syncGate) release(by int64, keys []string) {
 
 // 按需回源（GET /npm/... 触发的 mirror）的并发上限。同步/预载任务有自己的
 // syncGate 与 mirrorWorkers，不占用这里的名额；已缓存/已上架的 tarball 直接读盘，
-// 同样不经过这里。默认 4：足够跟上一次 npm install 的并发，又不会让脚本用一个
-// 员工令牌同时拉起任意多个上游下载、把带宽与磁盘 IO 占满。
-const defaultOnDemandMirrors = 4
+// 同样不经过这里。默认 16：npm CLI 默认约 15 个并发 socket，冷缓存装一个依赖多的
+// 项目也能跟上；又不会让脚本用一个员工令牌同时拉起任意多个上游下载。
+const defaultOnDemandMirrors = 16
+
+// 名额满时请求先排队等待的默认时长；超过仍没轮到才回 503（带 Retry-After）。
+const defaultOnDemandWait = 60 * time.Second
+
+// 排队人数上限 = 并发上限 × 这个倍数；队列也满了就直接 503，避免把连接和
+// goroutine 无限堆住。
+const onDemandQueueFactor = 32
+
+// onDemandRetryAfter 是闸门拒绝时建议客户端多久后重试。
+const onDemandRetryAfter = 5 * time.Second
+
+var (
+	errOnDemandQueueFull = errors.New("on-demand fetch queue is full")
+	errOnDemandTimeout   = errors.New("timed out waiting for an on-demand fetch slot")
+)
 
 // onDemandGate 是请求触发的回源下载的全局并发闸门（进程内生效）。
-// 名额满时立即拒绝（503），不排队：请求是同步的，排队只会把连接和 goroutine 一起堆住；
-// npm CLI 对 5xx 会自己退避重试。
+// 名额满时进入有界队列等待（最多 wait，且随请求取消而放弃）；等待超时或队列也满时
+// 拒绝（503 + Retry-After），npm CLI 对 5xx 会自己退避重试。
+// 名额数在第一次使用时按配置固定下来（Service 字段在启动后不再改）。
 type onDemandGate struct {
-	mu      sync.Mutex
-	running int
+	once    sync.Once
+	slots   chan struct{}
+	waiting atomic.Int64
+	maxWait int64
 }
 
-func (g *onDemandGate) limit(configured int) int {
+func onDemandLimit(configured int) int {
 	if configured > 0 {
 		return configured
 	}
 	return defaultOnDemandMirrors
 }
 
-// acquire 尝试占一个名额；满时返回 false。成功返回的 release 必须调用一次。
-func (g *onDemandGate) acquire(configured int) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.running >= g.limit(configured) {
-		return false
+func (g *onDemandGate) init(configured int) {
+	g.once.Do(func() {
+		n := onDemandLimit(configured)
+		g.slots = make(chan struct{}, n)
+		g.maxWait = int64(n * onDemandQueueFactor)
+	})
+}
+
+// acquire 占一个名额：有空位立即返回；否则排队最多 wait（wait<=0 表示不排队）。
+// 返回 nil 时必须调用一次 release。
+func (g *onDemandGate) acquire(ctx context.Context, configured int, wait time.Duration) error {
+	g.init(configured)
+	select {
+	case g.slots <- struct{}{}:
+		return nil
+	default:
 	}
-	g.running++
-	return true
+	if wait <= 0 {
+		return errOnDemandQueueFull
+	}
+	if g.waiting.Add(1) > g.maxWait {
+		g.waiting.Add(-1)
+		return errOnDemandQueueFull
+	}
+	defer g.waiting.Add(-1)
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case g.slots <- struct{}{}:
+		return nil
+	case <-t.C:
+		return errOnDemandTimeout
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (g *onDemandGate) release() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.running > 0 {
-		g.running--
+	<-g.slots
+}
+
+// inUse 返回当前占用的名额数（测试与诊断用）。
+func (g *onDemandGate) inUse() int {
+	if g.slots == nil {
+		return 0
 	}
+	return len(g.slots)
 }
 
 // dedupeSyncRoots 按 (name, version) 去掉请求里重复的根包，保留第一次出现的顺序。

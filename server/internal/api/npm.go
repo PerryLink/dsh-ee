@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hikariming/dsh-ee/server/internal/rbac"
 	"github.com/hikariming/dsh-ee/server/internal/registry"
@@ -211,6 +213,9 @@ func (s *Server) registryErr(w http.ResponseWriter, r *http.Request, err error) 
 	var re *registry.Error
 	switch {
 	case errors.As(err, &re):
+		if re.RetryAfter > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int((re.RetryAfter+time.Second-1)/time.Second)))
+		}
 		writeErr(w, re.Status, re.Msg)
 	case errors.Is(err, registry.ErrNotFound), notFound(err):
 		writeErr(w, http.StatusNotFound, "No such package or version (enterprise-scoped packages are only published here; community plugins must be approved by an administrator before they are listed)")
