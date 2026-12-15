@@ -212,6 +212,13 @@ func run(log *slog.Logger) error {
 		DeepSeekToolsAllowEmployee: cfg.DeepSeekToolsAllowEmployee,
 		// 每令牌的 /v1、/beta 与 /mcp 请求数；默认 60，可用 DSH_EE_RATE_LIMIT 调整或关闭
 		RateLimitPerMinute: cfg.RateLimitPerMinute,
+		// 每令牌的 /npm 请求数；默认 0 = 关闭，DSH_EE_NPM_RATE_LIMIT 按需开启（与上面分开计数）
+		NpmRateLimitPerMinute: cfg.NpmRateLimitPerMinute,
+		// npm 缓存（tarball blobs）总字节上限；默认 0 = 不限，DSH_EE_NPM_CACHE_MAX_BYTES 按需开启
+		NpmCacheMaxBytes: cfg.NpmCacheMaxBytes,
+		// 按需回源并发闸门：默认 16 个名额，满员排队最多 60s 后 503（DSH_EE_NPM_FETCH_*）
+		NpmFetchConcurrency:  cfg.NpmFetchConcurrency,
+		NpmFetchQueueTimeout: npmFetchQueueTimeout(cfg.NpmFetchQueueTimeout),
 		// API 客户端 client_credentials 每 IP 每分钟签发次数；默认 120，可用 DSH_EE_CLIENT_TOKEN_PER_MINUTE 调整或关闭
 		ClientTokenPerMinute: cfg.ClientTokenPerMinute,
 		// FIM / Chat Prefix 只转发给这个 vendor=deepseek 的启用上游；留空自动挑唯一一个
@@ -244,6 +251,17 @@ func run(log *slog.Logger) error {
 	} else {
 		log.Warn("公开协议面限流已关闭", "reason", "DSH_EE_RATE_LIMIT=0/off")
 	}
+	if cfg.NpmRateLimitPerMinute > 0 {
+		log.Info("已启用 npm 源限流", "per_minute_per_token", cfg.NpmRateLimitPerMinute, "count_store", "database")
+	} else {
+		log.Info("npm 源限流未开启（默认）", "hint", "需要时设置 DSH_EE_NPM_RATE_LIMIT")
+	}
+	if cfg.NpmCacheMaxBytes > 0 {
+		log.Info("npm 缓存总量上限已启用", "max_bytes", cfg.NpmCacheMaxBytes, "behavior", "超限拒绝新的写盘（回源/发布/导入），已缓存内容照常可读")
+	} else {
+		log.Info("npm 缓存总量上限未开启（默认）", "hint", "需要时按数据盘容量设置 DSH_EE_NPM_CACHE_MAX_BYTES")
+	}
+	log.Info("npm 按需回源并发闸门", "concurrency", cfg.NpmFetchConcurrency, "queue_timeout", cfg.NpmFetchQueueTimeout.String())
 
 	go sweepSessions(ctx, st, log, leases)
 	go sweepEmbed(ctx, st, log, leases)
@@ -446,4 +464,13 @@ func extensionSigningWarning(require bool, envKeys, dbKeys int) string {
 		return "配了 DSH_EE_EXTENSION_REQUIRE_SIGNATURE=1，但还没有受信任的签名公钥：现在所有扩展都会被拒绝安装；先用 /api/admin/signing-keys 加公钥，或设 DSH_EE_EXTENSION_TRUSTED_KEYS"
 	}
 	return ""
+}
+
+// npmFetchQueueTimeout 把配置的排队时长转成 api.Options 的口径：配置 0 表示不排队，
+// 而 Options 里 0 表示用默认值，所以映射成负数。
+func npmFetchQueueTimeout(d time.Duration) time.Duration {
+	if d <= 0 {
+		return -1
+	}
+	return d
 }
