@@ -3,7 +3,7 @@
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-var __knownSymbol = (name2, symbol) => (symbol = Symbol[name2]) ? symbol : Symbol.for("Symbol." + name2);
+var __knownSymbol = (name2, symbol) => (symbol = Symbol[name2]) ? symbol : /* @__PURE__ */ Symbol.for("Symbol." + name2);
 var __typeError = (msg) => {
   throw TypeError(msg);
 };
@@ -3200,6 +3200,8 @@ var TokenManager = class {
     this.ctx = ctx;
     this.config = config;
   }
+  ctx;
+  config;
   tokenPath() {
     return path2.join(dshHome(), "dsh-ee", "token");
   }
@@ -3518,6 +3520,8 @@ var DesktopUpdateManager = class {
       });
     });
   }
+  config;
+  http;
   target;
   currentVersion;
   downloadsDir;
@@ -3739,6 +3743,7 @@ var HttpClient = class {
   constructor(tokens) {
     this.tokens = tokens;
   }
+  tokens;
   async fetch(path12, init = {}, timeoutMs = 3e4) {
     const current = await this.tokens.resolve();
     const headers = new Headers(init.headers);
@@ -3903,6 +3908,12 @@ var BotChatRelay = class {
       }
     });
   }
+  ctx;
+  config;
+  tokens;
+  http;
+  provider;
+  options;
   controller;
   loop;
   active;
@@ -4071,6 +4082,8 @@ var DeviceFlow = class {
     this.config = config;
     this.fetchImpl = fetchImpl;
   }
+  config;
+  fetchImpl;
   /** setupCode：网页「开始使用」页给的接入码，带上后这次登录会出现在那个页面上，可以就地确认。 */
   async start(setupCode = "") {
     const response = await this.fetchImpl(`${this.config.base}/api/device/code`, {
@@ -4409,6 +4422,7 @@ var WriteLog = class {
   constructor(dir = path5.join(dshHome(), "dsh-ee", "writes")) {
     this.dir = dir;
   }
+  dir;
   sequence = 0;
   file(sessionId) {
     if (typeof sessionId !== "string" || !sessionId) throw new Error(t("writeLog.invalidSessionId"));
@@ -4490,6 +4504,9 @@ var McpBridge = class {
     this.config = config;
     this.http = http;
   }
+  ctx;
+  config;
+  http;
   disposers = /* @__PURE__ */ new Map();
   /** 已注册工具的定义指纹（DSH 里的工具全名 -> 定义的 JSON），用来发现「名字没变、定义变了」 */
   signatures = /* @__PURE__ */ new Map();
@@ -4569,10 +4586,10 @@ ${canonArgs(args)}`, body.preview);
   noteWrite(tool, args, exec, at, ok) {
     const sessionId = exec?.agent?.session?.id;
     if (!this.onWrite || typeof sessionId !== "string" || !sessionId) return;
-    const write2 = writeOf(tool, args);
-    if (!write2) return;
+    const write = writeOf(tool, args);
+    if (!write) return;
     try {
-      this.onWrite(sessionId, { at, tool: String(tool.name), ok, ...write2 });
+      this.onWrite(sessionId, { at, tool: String(tool.name), ok, ...write });
     } catch {
     }
   }
@@ -4742,7 +4759,6 @@ function defineProperty(object, key, value) {
     enumerable: false
   });
 }
-var write = Symbol.for("cosmokit.volatile.write");
 function is(type, value) {
   if (arguments.length === 1) return (value2) => is(type, value2);
   return type in globalThis && value instanceof globalThis[type] || Object.prototype.toString.call(value).slice(8, -1) === type;
@@ -4921,28 +4937,28 @@ var DisposableList = class {
   [Symbol.iterator]() {
     return this.map.values();
   }
-  [Symbol.for("nodejs.util.inspect.custom")]() {
+  [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
     return [...this];
   }
 };
 var symbols = {
-  shadow: Symbol.for("cordis.shadow"),
-  receiver: Symbol.for("cordis.receiver"),
-  original: Symbol.for("cordis.original"),
-  metadata: Symbol.for("cordis.metadata"),
-  initHooks: Symbol.for("cordis.initHooks"),
-  checkProto: Symbol.for("cordis.checkProto"),
-  effect: Symbol.for("cordis.effect"),
-  filter: Symbol.for("cordis.filter"),
-  isolate: Symbol.for("cordis.isolate"),
-  intercept: Symbol.for("cordis.intercept"),
-  init: Symbol.for("cordis.init"),
-  check: Symbol.for("cordis.check"),
-  config: Symbol.for("cordis.config"),
-  invoke: Symbol.for("cordis.invoke"),
-  extend: Symbol.for("cordis.extend"),
-  tracker: Symbol.for("cordis.tracker"),
-  resolveConfig: Symbol.for("cordis.resolveConfig")
+  shadow: /* @__PURE__ */ Symbol.for("cordis.shadow"),
+  receiver: /* @__PURE__ */ Symbol.for("cordis.receiver"),
+  original: /* @__PURE__ */ Symbol.for("cordis.original"),
+  metadata: /* @__PURE__ */ Symbol.for("cordis.metadata"),
+  initHooks: /* @__PURE__ */ Symbol.for("cordis.initHooks"),
+  checkProto: /* @__PURE__ */ Symbol.for("cordis.checkProto"),
+  effect: /* @__PURE__ */ Symbol.for("cordis.effect"),
+  filter: /* @__PURE__ */ Symbol.for("cordis.filter"),
+  isolate: /* @__PURE__ */ Symbol.for("cordis.isolate"),
+  intercept: /* @__PURE__ */ Symbol.for("cordis.intercept"),
+  init: /* @__PURE__ */ Symbol.for("cordis.init"),
+  check: /* @__PURE__ */ Symbol.for("cordis.check"),
+  config: /* @__PURE__ */ Symbol.for("cordis.config"),
+  invoke: /* @__PURE__ */ Symbol.for("cordis.invoke"),
+  extend: /* @__PURE__ */ Symbol.for("cordis.extend"),
+  tracker: /* @__PURE__ */ Symbol.for("cordis.tracker"),
+  resolveConfig: /* @__PURE__ */ Symbol.for("cordis.resolveConfig")
 };
 var GeneratorFunction = function* () {
 }.constructor;
@@ -5778,7 +5794,7 @@ var ReflectService = class {
     });
   }
 };
-var kValidationError = Symbol.for("ValidationError");
+var kValidationError = /* @__PURE__ */ Symbol.for("ValidationError");
 var ValidationError = class extends TypeError {
   name = "ValidationError";
   /**
@@ -6497,7 +6513,7 @@ var Context = class Context2 {
     return !!value?.[Context2.is];
   }
   static {
-    Context2.is[Symbol.toPrimitive] = () => Symbol.for("cordis.is");
+    Context2.is[Symbol.toPrimitive] = () => /* @__PURE__ */ Symbol.for("cordis.is");
     Context2.prototype[Context2.is] = true;
   }
   /** Create the root context and install the built-in services. */
@@ -6515,7 +6531,7 @@ var Context = class Context2 {
     this.fiber._disposables.clear();
     return self;
   }
-  [Symbol.for("nodejs.util.inspect.custom")]() {
+  [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]() {
     return `Context <${this.fiber.name}>`;
   }
   /**
@@ -6645,7 +6661,6 @@ var Service = class Service2 {
 };
 
 // node_modules/@deepseek-ai/dsh-typert-protocol/lib/index.js
-var TYPERT_OWNED_VALUE = Symbol.for("dsh.typert.owned-value");
 var TYPERT_REMOTE_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/;
 function isTypertRemoteSegment(value) {
   return value !== "." && value !== ".." && TYPERT_REMOTE_SEGMENT_PATTERN.test(value);
@@ -6779,6 +6794,7 @@ var DshEEClientService = class extends (_a = TypertRemoteService, _brand_dec = [
     this.actions = actions;
     __runInitializers(_init, 5, this);
   }
+  actions;
   async brand() {
     return this.actions.readBrand();
   }
@@ -6994,6 +7010,10 @@ var ServerSettingsService = class {
     const override = readBaseOverride();
     if (override) config.base = override;
   }
+  config;
+  tokens;
+  onChange;
+  timeoutMs;
   packaged;
   read() {
     return { base: this.config.base, packaged: this.packaged, overridden: this.config.base !== this.packaged, org: this.config.org, version: this.config.version };
@@ -7133,6 +7153,7 @@ var AppBindings = class {
   constructor(file = path8.join(dshHome(), "dsh-ee", "apps.json")) {
     this.file = file;
   }
+  file;
   sequence = 0;
   warningMessage = "";
   list() {
@@ -7333,12 +7354,12 @@ async function insertFormRow(apps, tools, request) {
 async function writeTableRow(apps, tools, request) {
   const widget = findWidget(apps, request);
   const action = widget?.type === "table" && Number.isInteger(request?.action) ? widget.row_actions?.[request.action] : void 0;
-  const write2 = action ? rowWriteOf(action) : void 0;
+  const write = action ? rowWriteOf(action) : void 0;
   const table = widget?.source?.table;
-  if (!action || !write2 || !table || action.table !== table) return { error: t("workbenchHost.rowNoAction") };
+  if (!action || !write || !table || action.table !== table) return { error: t("workbenchHost.rowNoAction") };
   if (!Number.isInteger(request.id) || request.id <= 0) return { error: t("workbenchHost.rowNoId") };
   try {
-    if (write2 === "set") {
+    if (write === "set") {
       toolValue(await tools.callTool("app__write", { action: "update", app: request.app, table, id: request.id, row: action.set }));
       return { ok: true };
     }
@@ -7415,6 +7436,7 @@ var BoardStore = class {
   constructor(dir = path9.join(dshHome(), "dsh-ee", "boards")) {
     this.dir = dir;
   }
+  dir;
   sequence = 0;
   file(app, sessionId) {
     return sessionFile(this.dir, app, sessionId);
@@ -7440,6 +7462,7 @@ var ChecklistStore = class {
   constructor(dir = path9.join(dshHome(), "dsh-ee", "checklists")) {
     this.dir = dir;
   }
+  dir;
   sequence = 0;
   read(app, sessionId) {
     try {
