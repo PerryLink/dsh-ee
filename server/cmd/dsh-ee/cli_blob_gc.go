@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,8 +21,8 @@ func cliBlobGC(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	remove := flags.Bool("delete", false, tr("删除未引用的 blob；省略时只列出", "delete unreferenced blobs; omit to list only"))
 	force := flags.Bool("force", false, tr(
-		"越过「数据库与数据目录不配对」的保护；确认是同一套实例再用",
-		"bypass the \"database and data dir do not look paired\" guard; only after confirming"))
+		"越过「数据库与数据目录不配对」和「数据库 schema 比本二进制新」的保护；确认是同一套实例、同一版本再用",
+		"bypass the \"database and data dir do not look paired\" and \"database schema newer than this binary\" guards; only after confirming"))
 	minAge := flags.Duration("min-age", 24*time.Hour, tr(
 		"跳过最近修改的文件；0 表示不跳过",
 		"skip files modified more recently than this; 0 disables"))
@@ -31,13 +32,18 @@ func cliBlobGC(args []string, stdout, stderr io.Writer) int {
   --delete    删除未引用的 blob；省略时只列出
   --min-age   跳过最近修改的文件，默认 24h；0 表示不跳过
   --force     越过「数据库与数据目录不配对」的保护；确认是同一套实例再用
-退出码：0 成功；1 配对闸门拒绝或运行错误；2 用法/配置错误；3 有文件删除失败。`,
+--delete 前还会检查数据库 schema 是否比当前二进制新（回滚到旧版本后连新库的典型形态）：
+更新时拒绝删除，避免旧二进制的引用表清单漏掉新表而误删；--force 也会跳过这项检查。
+退出码：0 成功；1 配对/schema 闸门拒绝或运行错误；2 用法/配置错误；3 有文件删除失败。`,
 		`Usage: dsh-ee blob-gc [--delete] [--force] [--min-age duration]
 Set DSH_EE_DSN and DSH_EE_DATA_DIR (an absolute path) and stop all writers before running.
   --delete    delete unreferenced blobs; omit to list only
   --min-age   skip files modified more recently than this, default 24h; 0 disables
   --force     bypass the "database and data dir do not look paired" guard; only after confirming
-Exit codes: 0 success; 1 pairing gate refused or runtime error; 2 usage/config error; 3 some deletes failed.`)
+Before --delete it also checks whether the database schema is newer than this binary (what you get after
+rolling back while the database stays migrated) and refuses, so an old binary's reference table list cannot
+silently miss new tables; --force skips this check too.
+Exit codes: 0 success; 1 pairing/schema gate refused or runtime error; 2 usage/config error; 3 some deletes failed.`)
 	flags.Usage = func() {}
 	if err := flags.Parse(args); err == flag.ErrHelp {
 		fmt.Fprintln(stdout, usage)
@@ -80,6 +86,12 @@ Exit codes: 0 success; 1 pairing gate refused or runtime error; 2 usage/config e
 		return 1
 	}
 	defer st.Close()
+	if *remove && !*force {
+		if err := checkBlobGCSchema(ctx, st); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	scan, err := registry.ScanBlobs(ctx, dataDir, st, registry.GCOptions{Remove: *remove, MinAge: *minAge, Force: *force})
 	if scan != nil {
 		defer scan.Close()
@@ -154,4 +166,35 @@ func blobGCGateText(scan *registry.BlobScan) string {
 			fmt.Sprintf("%d of %d sampled referenced blobs are missing from the data dir", gate.SampleMissing, gate.Sampled))
 	}
 	return string(gate.Kind)
+}
+
+// checkBlobGCSchema 在 --delete 前确认数据库 schema 不比当前二进制新。
+//
+// 回滚场景：数据库已经被更高版本迁移过，而这里跑的是旧二进制。如果新版本新增了
+// blob_key 引用表，旧二进制的 blobRefTables 清单（store/blobs.go）不认识它，扫不到
+// 那些引用，就会把新表引用的 blob 当孤儿删掉——删掉的是新版本还在用的文件。
+// 因此数据库比二进制新时拒绝删除；操作者确认数据库里没有新的 blob 引用表后才能 --force。
+func checkBlobGCSchema(ctx context.Context, st *store.Store) error {
+	state, err := st.MigrationStatus(ctx)
+	if err != nil {
+		return fmt.Errorf(tr(
+			"读不了数据库迁移版本（schema_migrations），为安全起见拒绝 --delete：%w\n"+
+				"确认数据库不可读和 blob 无关时才加 --force。",
+			"cannot read the database migration state (schema_migrations); refusing --delete to be safe: %w\n"+
+				"add --force only if the unreadable database is unrelated to blobs."), err)
+	}
+	if len(state.Ahead) == 0 {
+		return nil
+	}
+	return fmt.Errorf(tr(
+		"数据库 schema 比当前二进制新：数据库已应用 %s，本二进制内置最新迁移是 %s。\n"+
+			"回滚到旧版本后会出现这种状态：旧二进制的 blob 引用表清单可能不认识新版本新增的表，"+
+			"继续删除会误删新引用指向的文件，所以拒绝执行。\n"+
+			"请改用与服务端同版本的 dsh-ee 执行；确认数据库里没有新的 blob 引用表后才加 --force。",
+		"database schema is newer than this binary: applied %s, latest embedded migration is %s.\n"+
+			"After rolling back, this binary's blob reference table list may not know tables added by the "+
+			"newer version, so deleting would remove blobs that are still referenced; refusing.\n"+
+			"Use the dsh-ee binary that matches the server; add --force only if you know no new blob "+
+			"reference table exists."),
+		strings.Join(state.Ahead, ", "), state.Latest)
 }
