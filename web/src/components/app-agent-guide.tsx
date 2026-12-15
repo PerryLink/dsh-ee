@@ -71,8 +71,8 @@ export function AppAgentGuide({ onManual, expert = false }: { onManual: () => vo
     if (!what.trim()) return "";
     const P = (k: string, o?: Record<string, string>) =>
       expert && (k === "head" || k === "steps" || k === "what")
-        ? t(`expertCenter.agent.prompt.${k}` as "expertCenter.agent.prompt.head", o)
-        : t(`appAgent.prompt.${k}` as "appAgent.prompt.head", o);
+        ? (t as unknown as LooseT)(`expertCenter.agent.prompt.${k}`, o)
+        : (t as unknown as LooseT)(`appAgent.prompt.${k}`, o);
     const lines = [P("head"), "", P("what") + what.trim()];
     if (users.trim()) lines.push(P("users") + users.trim());
     lines.push(conns.length ? P("connections", { list: conns.map((c) => label(connOptions, c)).join("、") }) : P("connectionsAuto"));
@@ -217,3 +217,6 @@ export function AppAgentGuide({ onManual, expert = false }: { onManual: () => vo
     </div>
   );
 }
+
+// 提示词键是运行时拼出来的；i18next 27 的 t() 只收字面量键，这里放宽成普通签名。
+type LooseT = (key: string, options?: Record<string, string>) => string;
