@@ -12,12 +12,13 @@ import (
 
 // 审计动作。前端按动作名翻译（audit.actions.*），新增动作时两边一起加。
 const (
-	auditLogin          = "auth.login"
-	auditLoginFailed    = "auth.login_failed"
-	auditPasswordChange = "auth.password_change"
-	auditMFAEnable      = "auth.mfa_enable"
-	auditMFADisable     = "auth.mfa_disable"
-	auditMFAReset       = "auth.mfa_reset"
+	auditLogin               = "auth.login"
+	auditLoginFailed         = "auth.login_failed"
+	auditPasswordChange      = "auth.password_change"
+	auditMFAEnable           = "auth.mfa_enable"
+	auditMFADisable          = "auth.mfa_disable"
+	auditMFAReset            = "auth.mfa_reset"
+	auditMFARecoveryGenerate = "auth.mfa_recovery_generate"
 
 	// 跨站嵌入 v1（embed.go）：签发一次性 code、撤销 ee_emb_ 会话、拒绝来源/应用等
 	auditEmbedCreate = "embed.session_create"
