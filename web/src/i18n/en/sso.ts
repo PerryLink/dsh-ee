@@ -159,7 +159,7 @@ export default {
     title: "Enterprise sign-in (SAML 2.0)",
     desc: "Connect a SAML 2.0 identity provider; password sign-in remains available.",
     enabled: "Enable SAML sign-in",
-    name: "SAML sign-in button label",
+    name: "SAML sign-in button text",
     idpMetadata: "IdP metadata XML",
     idpMetadataHint: "Paste the identity provider's SAML 2.0 Metadata XML. It must include an HTTP-Redirect SingleSignOnService and a signing certificate.",
     attributes: "Attribute mapping",
