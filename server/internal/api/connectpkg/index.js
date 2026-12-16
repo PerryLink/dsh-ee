@@ -4253,6 +4253,73 @@ async function installRequired(ctx, config, required) {
   }
 }
 
+// src/plugin-inventory.ts
+function sourceKind(bundle) {
+  if (bundle?.official) return "official";
+  const source = typeof bundle?.source === "string" ? bundle.source.trim() : "";
+  if (bundle?.update === "git" || /^(git\+|git:|github:|gitlab:|bitbucket:)/i.test(source) || /\.git(#|$)/i.test(source)) return "git";
+  if (/^(file:|link:|portal:|\/|\.{1,2}\/|~\/|[a-z]:[\\/])/i.test(source)) return "path";
+  if (/^https?:\/\//i.test(source)) return "url";
+  if (bundle?.update === "registry" || source === "" || /^(npm:)?(@[\w.-]+\/)?[\w.-]+(@.*)?$/.test(source)) return "registry";
+  return "other";
+}
+function inventoryFromBundles(bundles) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const b of bundles ?? []) {
+    if (!b || typeof b.name !== "string" || !(b.installed || b.enabled) || seen.has(b.name)) continue;
+    seen.add(b.name);
+    out.push({
+      name: b.name,
+      version: typeof b.version === "string" ? b.version : "",
+      enabled: !!b.enabled,
+      official: !!b.official,
+      source_kind: sourceKind(b)
+    });
+  }
+  return out.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+function createInventoryReporter(ctx, http, opts = {}) {
+  const refreshMs = opts.refreshMs ?? 6 * 60 * 60 * 1e3;
+  const checkMs = opts.checkMs ?? 5 * 60 * 1e3;
+  const backoffMs = opts.unsupportedBackoffMs ?? 24 * 60 * 60 * 1e3;
+  const now = opts.now ?? Date.now;
+  let lastSent = "";
+  let lastSentAt = 0;
+  let lastCheckAt = -Infinity;
+  let pausedUntil = 0;
+  let running = false;
+  const tick = async (force = false) => {
+    if (running) return "skipped";
+    const t2 = now();
+    if (t2 < pausedUntil) return "skipped";
+    if (!force && t2 - lastCheckAt < checkMs) return "skipped";
+    const manager = ctx.get("pluginManager");
+    if (!manager?.listBundles) return "skipped";
+    running = true;
+    lastCheckAt = t2;
+    try {
+      const plugins = inventoryFromBundles(await manager.listBundles());
+      const body = JSON.stringify({ plugins });
+      if (body === lastSent && t2 - lastSentAt < refreshMs) return "skipped";
+      const response = await http.fetch("/api/dsh/plugin-inventory", { method: "POST", headers: { "Content-Type": "application/json" }, body }, 15e3);
+      if (response.status === 404 || response.status === 405) {
+        pausedUntil = t2 + backoffMs;
+        return "failed";
+      }
+      if (!response.ok) return "failed";
+      lastSent = body;
+      lastSentAt = t2;
+      return "sent";
+    } catch {
+      return "failed";
+    } finally {
+      running = false;
+    }
+  };
+  return { tick };
+}
+
 // src/skills.ts
 function centerData(catalog, base) {
   const detail = (id) => id ? `${base}/assets/${id}` : void 0;
@@ -4305,9 +4372,11 @@ async function registerSkills(ctx, config, http, mirrors, desktopUpdate) {
     }
   };
   const install = () => installRequired(ctx, config, catalog.required_plugins).catch(() => void 0);
+  const inventory = createInventoryReporter(ctx, http);
   void (async () => {
     await refresh();
     await install();
+    await inventory.tick(true);
   })();
   let invalidate = () => {
   };
@@ -4320,6 +4389,9 @@ async function registerSkills(ctx, config, http, mirrors, desktopUpdate) {
         if (await refresh()) {
           control.invalidate();
           await install();
+          await inventory.tick(true);
+        } else {
+          await inventory.tick();
         }
       } finally {
         if (!control.signal.aborted) timer = setTimeout(tick, pollSeconds);

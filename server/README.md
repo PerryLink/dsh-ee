@@ -314,6 +314,8 @@ curl -fsS http://127.0.0.1:8080/readyz    # 依赖就绪；-f 让 503 以非 0 �
 | POST | `/api/me/import-requests` | 申请引入社区包 `{name, version?, reason}` |
 | GET / POST / DELETE | `/api/me/npm-tokens[/{id}]` | 我的 npm 令牌 / 新建 `{name, access: read\|publish}`（明文只返回一次）/ 吊销 |
 | GET | `/api/admin/packages[/{包名}]` | 全部能力（含各种状态）/ 详情 |
+| GET | `/api/admin/plugin-installs?days=&department=&name=` | 插件装机统计（需 `plugins.manage`）：员工 DSH 上报的已装插件按插件汇总（设备数、人数、启用数、低于企业源最新版的设备数、版本分布、来源类别），`managed` 表示企业 npm 源里有已上架版本；带 `name` 时附逐台设备明细。`days` 取 1–90，默认 30 |
+| POST | `/api/dsh/plugin-inventory` | DSH 接入插件上报本机已装插件 `{plugins: [{name, version, enabled, official, source_kind}]}`，按设备（令牌族）整体替换；只收来源类别（`official/registry/git/path/url/other`），不收安装来源原文；最多 500 个，90 天未上报的记录自动清理 |
 | PATCH | `/api/admin/packages/{包名}` | 修改展示信息 `{title, description, category, kind, icon, featured}` |
 | GET / POST | `/api/admin/review` | 待审核版本 / 审核 `{name, version, action: approve\|reject\|unpublish\|restore, note}`；`version` 为空时下架或恢复整个包 |
 | GET | `/api/admin/tarball?name=&version=` | 下载任意状态的 tarball（审核用） |

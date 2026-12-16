@@ -141,6 +141,7 @@ var agentExcluded = map[string]string{
 	"GET /api/admin/embed-settings":             "管理端嵌入设置页读环境基线与有效值",
 	"GET /api/admin/embed/stats":                "管理端嵌入运行概览只在网页上看，不把会话/拒绝统计交给 Agent",
 	"POST /api/dsh/feedback":                    "接入插件的 👍👎 按钮自己调用；员工自己打分，不让模型替人评价",
+	"POST /api/dsh/plugin-inventory":            "接入插件自动上报本机已装插件清单；不让模型代为上报或改写装机记录",
 	"GET /api/apps/{slug}/data":                 "应用数据给网页用；模型经 /mcp 的 app__rows / app__write",
 	"GET /api/apps/{slug}/data/{table}":         "应用数据给网页用；模型经 /mcp 的 app__rows",
 	"POST /api/apps/{slug}/data/{table}":        "应用数据给网页用；模型经 /mcp 的 app__write",
@@ -394,6 +395,7 @@ func init() {
 		"GET /api/admin/review", "POST /api/admin/review", "GET /api/admin/tarball",
 		"GET /api/admin/registry", "POST /api/admin/registry/check", "GET /api/admin/npm-tokens", "DELETE /api/admin/npm-tokens/{id}",
 		"GET /api/admin/registry/sources", "POST /api/admin/registry/sources", "PATCH /api/admin/registry/sources/{protocol}/{source}", "GET /api/admin/registry/sources/{protocol}/{source}/artifacts",
+		"GET /api/admin/plugin-installs",
 		"GET /api/admin/upstream/feed", "POST /api/admin/upstream/sync", "GET /api/admin/upstream/jobs", "GET /api/admin/upstream/jobs/{id}", "POST /api/admin/upstream/check-updates",
 	} {
 		agentPending[p] = "管理侧工具，阶段 C 开放"

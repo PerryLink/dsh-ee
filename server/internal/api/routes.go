@@ -415,6 +415,7 @@ func (s *Server) routes() []route {
 		pub("GET /api/dsh/whoami", s.handleDshWhoami),
 		pub("POST /api/dsh/web-link", s.handleDshWebLink),
 		pub("POST /api/dsh/feedback", s.handleDshFeedback),
+		pub("POST /api/dsh/plugin-inventory", s.handleDshPluginInventory),
 
 		// 应用自带数据（M13）：网页用；DSH 里的模型走 /mcp 上的 app__ 工具
 		prm("GET /api/apps/{slug}/data", s.handleAppTables, rbac.PortalView),
@@ -487,6 +488,7 @@ func (s *Server) routes() []route {
 		prm("DELETE /api/me/npm-tokens/{id}", s.handleRevokeMyNpmToken, rbac.RegistryUse, rbac.RegistryPublish),
 
 		// 能力管理与审核
+		prm("GET /api/admin/plugin-installs", s.handleAdminPluginInstalls, rbac.PluginsManage),
 		prm("GET /api/admin/packages", s.handleAdminPackages, rbac.PluginsManage, rbac.RegistryManage, rbac.DashboardView),
 		prm("GET /api/admin/packages/{name...}", s.handleAdminPackageDetail, rbac.PluginsManage, rbac.RegistryManage),
 		prm("PATCH /api/admin/packages/{name...}", s.handlePatchPackage, rbac.PluginsManage),
