@@ -2284,6 +2284,14 @@ export const api = {
   revokeNpmToken: (id: number) => request<void>("DELETE", `/api/admin/npm-tokens/${id}`),
 
   adminPackages: () => request<{ plugins: CatalogPlugin[] }>("GET", "/api/admin/packages").then((r) => r.plugins),
+  pluginInstalls: (q: { days?: number; department?: string; name?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.days) p.set("days", String(q.days));
+    if (q.department) p.set("department", q.department);
+    if (q.name) p.set("name", q.name);
+    const qs = p.toString();
+    return request<PluginInstallStats>("GET", `/api/admin/plugin-installs${qs ? `?${qs}` : ""}`);
+  },
   adminPackage: (name: string) => request<PackageDetail>("GET", `/api/admin/packages/${encName(name)}`),
   patchPackage: (name: string, p: Partial<{ title: string; description: string; category: string; kind: string; icon: string; featured: boolean }>) =>
     request<PackageDetail>("PATCH", `/api/admin/packages/${encName(name)}`, p),
@@ -2356,4 +2364,44 @@ export function recommendedDshRelease(releases: DshRelease[] | undefined): DshRe
     (best, r) => (!best || Date.parse(r.released_at) > Date.parse(best.released_at) ? r : best),
     undefined,
   );
+}
+
+// 插件装机统计（#379）：员工 DSH 上报的已装插件汇总
+export type PluginInstallSourceKind = "official" | "registry" | "git" | "path" | "url" | "other";
+
+export interface PluginInstallSummary {
+  name: string;
+  /** 企业插件源里有已上架版本 */
+  managed: boolean;
+  official: boolean;
+  latest_version: string;
+  delivery: string;
+  devices: number;
+  users: number;
+  enabled_devices: number;
+  outdated_devices: number;
+  source_kinds: Partial<Record<PluginInstallSourceKind, number>>;
+  versions: { version: string; devices: number }[];
+}
+
+export interface PluginInstallRow {
+  name: string;
+  version: string;
+  enabled: boolean;
+  official: boolean;
+  source_kind: PluginInstallSourceKind;
+  user_id: number;
+  username: string;
+  department: string;
+  client_name: string;
+  last_host: string;
+  reported_at: string;
+  outdated: boolean;
+}
+
+export interface PluginInstallStats {
+  days: number;
+  summary: { devices: number; users: number; plugins: number; unmanaged_plugins: number };
+  plugins: PluginInstallSummary[];
+  installs?: PluginInstallRow[];
 }

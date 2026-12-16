@@ -9,6 +9,7 @@ import { StatusBadge } from "../../components/status";
 import { LoadState } from "../../components/api-ui";
 import { Badge, Button, Card, cx, inputBase, PageHeader, PluginIcon, Segmented, Empty } from "../../components/ui";
 import { ScopeDialog } from "../../components/scope-dialog";
+import PluginInstallsCard from "./plugin-installs";
 import { allScope } from "../../lib/hub";
 import { useTranslation } from "react-i18next";
 
@@ -179,6 +180,7 @@ export default function AdminPlugins() {
           </table>
         </Card>
       </LoadState>
+      <PluginInstallsCard />
       <ScopeDialog
         open={policyFor !== null}
         onOpenChange={(v) => !v && setPolicyFor(null)}

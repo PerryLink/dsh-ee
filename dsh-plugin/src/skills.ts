@@ -1,6 +1,7 @@
 import type { DshContext, PluginConfig } from "./dsh.js";
 import type { HttpClient } from "./http.js";
 import { installRequired } from "./plugins.js";
+import { createInventoryReporter } from "./plugin-inventory.js";
 import type { AppWorkbench } from "./workbench.js";
 import type { DependencyMirrors } from "./mirrors.js";
 import type { DesktopUpdateManager } from "./desktop-update.js";
@@ -141,9 +142,11 @@ export async function registerSkills(ctx: DshContext, config: PluginConfig, http
     }
   };
   const install = () => installRequired(ctx, config, catalog.required_plugins).catch(() => undefined);
+  const inventory = createInventoryReporter(ctx, http);
   void (async () => {
     await refresh();
     await install();
+    await inventory.tick(true);
   })();
 
   let invalidate: () => void = () => {};
@@ -156,6 +159,9 @@ export async function registerSkills(ctx: DshContext, config: PluginConfig, http
         if (await refresh()) {
           control.invalidate();
           await install();
+          await inventory.tick(true);
+        } else {
+          await inventory.tick();
         }
       } finally {
         if (!control.signal.aborted) timer = setTimeout(tick, pollSeconds);
