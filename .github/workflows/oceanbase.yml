@@ -30,7 +30,7 @@ jobs:
           cache-dependency-path: server/go.sum
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
       - run: corepack enable
       # 托管 runner 只剩 10 GB 左右磁盘，OceanBase 要十几 GB：删掉用不到的 SDK
       - name: 腾出磁盘
