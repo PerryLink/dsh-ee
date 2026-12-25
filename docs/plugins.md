@@ -213,7 +213,7 @@ acme-hr/
 - `config`：管理员填的配置，字段类型参照 Dify 的 `credentials_schema`：`text`、`secret`、`url`、`select`、`boolean`、`kb`（选一个知识库）、`app`（选一个应用）。`"options": "dynamic"` 表示选项由扩展的 `options` 接口给出。
 - `tools`：服务扩展的工具同时在 MCP 里有定义；清单里的这份是给管理员看、给权限和审批用的。两边不一致时以清单为准，并在健康检查里报警。声明式扩展的 `tools` 写对 OpenAPI 接口的补充（`readOnly`、`fill`、保留字段）。
 - **`readOnly`**：只读的工具才标 `"readOnly": true`，**没标的一律当写操作**（§7.5）。这和现有连接的 `ReadOnly` 字段是同一个意思：MCP 工具取 `readOnlyHint`，OpenAPI 接口只有 GET 算只读，写操作导入时默认不启用。漏标的后果是多确认一次，不会是少确认一次。
-- `fields`：扩展要加的扩展字段和建议的访问规则，比如项目系统的扩展带一个「项目」字段。安装时管理员确认，字段名带扩展前缀。详见 [access-control.md](./access-control.md) §6.0。
+- `fields`：扩展要加的扩展字段（含 `access` / `sensitive` 标记）和建议的访问规则，比如项目系统的扩展带一个「项目」字段。安装时管理员确认，字段名带扩展前缀。详见 [access-control.md](./access-control.md) §6.0。
 - 显示给人看的字段可以写字符串，也可以写 `{zh, en}`。
 
 ### 5.3 扩展反过来调 dsh-ee 的权限
