@@ -39,7 +39,8 @@ export default {
       "data": "Hub de datos",
       "directory": "Directorio empresarial",
       "client": "Clientes de API",
-      "audit": "Auditoría"
+      "audit": "Auditoría",
+      "access_review": "Revisiones de acceso"
     },
     "colTime": "Hora",
     "colActor": "Actor",
@@ -241,6 +242,11 @@ export default {
       },
       "audit": {
         "export": "Exportó el registro de auditoría"
+      },
+      "access_review": {
+        "create": "Creó una revisión de acceso",
+        "decide": "Decidió un elemento de revisión",
+        "close": "Cerró una revisión de acceso"
       }
     }
   }

@@ -39,7 +39,8 @@ export default {
       "data": "डेटा हब",
       "directory": "एंटरप्राइज़ निर्देशिका",
       "client": "API क्लाइंट",
-      "audit": "ऑडिट"
+      "audit": "ऑडिट",
+      "access_review": "एक्सेस समीक्षाएँ"
     },
     "colTime": "समय",
     "colActor": "कार्रवाई करने वाला",
@@ -241,6 +242,11 @@ export default {
       },
       "audit": {
         "export": "ऑडिट लॉग निर्यात किया"
+      },
+      "access_review": {
+        "create": "एक्सेस समीक्षा बनाई",
+        "decide": "समीक्षा आइटम पर निर्णय किया",
+        "close": "एक्सेस समीक्षा बंद की"
       }
     }
   }

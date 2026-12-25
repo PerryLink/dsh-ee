@@ -39,6 +39,7 @@ export default {
       directory: "Enterprise directory",
       client: "API clients",
       audit: "Audit",
+      access_review: "Access reviews",
     },
     colTime: "Time",
     colActor: "Actor",
@@ -93,6 +94,7 @@ export default {
       client: { create: "Created API client", revoke: "Disabled API client" },
       files: { upload: "Uploaded file", delete: "Deleted file", list: "Listed files" },
       audit: { export: "Exported audit log" },
+      access_review: { create: "Created access review", decide: "Decided review item", close: "Closed access review" },
     },
   },
 } satisfies Messages<typeof zh>;

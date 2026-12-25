@@ -40,6 +40,7 @@ export default {
       directory: "Diretório da empresa",
       client: "Cliente de API",
       audit: "Auditoria",
+      access_review: "Revisões de acesso",
     },
     colTime: "Hora",
     colActor: "Operador",
@@ -241,6 +242,11 @@ export default {
       },
       audit: {
         export: "Exportou o log de auditoria",
+      },
+      access_review: {
+        create: "Criou revisão de acesso",
+        decide: "Decidiu item da revisão",
+        close: "Fechou revisão de acesso",
       },
     },
   },

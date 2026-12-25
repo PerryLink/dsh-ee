@@ -145,8 +145,8 @@ tarball 按 sha512 存进 DSH_EE_DATA_DIR/blobs，或配置 DSH_EE_S3_* 后存�
 
 | 域 | 主要表 |
 |---|---|
-| 账号与权限 | `users`、`roles`、`role_permissions`、`permissions`、`user_roles`、`menus`、`recovery_accounts` |
-| 登录与令牌 | `sessions`、`access_tokens`、`api_keys`、`npm_tokens`、`device_codes`、`agent_confirms`、`user_credentials`、`ephemeral_states`（一次性状态：web link / 接入码 / OIDC state）、`login_limits`（登录失败共享限流与锁定） |
+| 账号与权限 | `users`、`roles`、`role_permissions`、`permissions`、`user_roles`、`menus`、`recovery_accounts`、`access_reviews`、`access_review_items`（特权访问评审快照与决定） |
+| 登录与令牌 | `sessions`、`access_tokens`、`api_keys`、`npm_tokens`、`device_codes`、`agent_confirms`、`user_credentials`、`ephemeral_states`（一次性状态：web link / 接入码 / OIDC state） |
 | 模型 | `providers`、`models`、`usage_logs` |
 | npm 源 | `npm_packages`、`npm_versions`、`npm_downloads`、`sync_jobs` |
 | 能力中心 | `assets`、`asset_versions`、`asset_subscriptions`、`asset_usage`、`app_rows` |

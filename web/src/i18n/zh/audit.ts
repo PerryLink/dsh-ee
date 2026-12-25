@@ -37,6 +37,7 @@ export default {
       directory: "企业目录",
       client: "API 客户端",
       audit: "审计",
+      access_review: "访问评审",
     },
     colTime: "时间",
     colActor: "操作人",
@@ -91,6 +92,7 @@ export default {
       client: { create: "创建 API 客户端", revoke: "禁用 API 客户端" },
       files: { upload: "上传文件", delete: "删除文件", list: "列出文件" },
       audit: { export: "导出审计日志" },
+      access_review: { create: "创建访问评审", decide: "评审角色分配", close: "关闭访问评审" },
     },
   },
 };
