@@ -40,7 +40,8 @@ export default {
       "directory": "एंटरप्राइज़ निर्देशिका",
       "client": "API क्लाइंट",
       "audit": "ऑडिट",
-      "access_review": "एक्सेस समीक्षाएँ"
+      "access_review": "एक्सेस समीक्षाएँ",
+      "scim": "SCIM"
     },
     "colTime": "समय",
     "colActor": "कार्रवाई करने वाला",
@@ -178,6 +179,10 @@ export default {
         "update": "OIDC कॉन्फ़िगरेशन बदला",
         "bind": "एंटरप्राइज़ पहचान बाइंड की",
         "feishu_sync": "Feishu संगठन सिंक किया", "dingtalk_sync": "DingTalk संगठन सिंक किया", "identity_link": "Feishu / DingTalk पहचान जोड़ी", "identity_unlink": "Feishu / DingTalk पहचान का जोड़ हटाया"
+      },
+      "scim": {
+        "token_create": "SCIM टोकन बनाया",
+        "token_revoke": "SCIM टोकन रद्द किया"
       },
       "access": {
         "request": "पहुँच का अनुरोध किया"

@@ -6,6 +6,7 @@ import { PageHeader } from "../../components/ui";
 import LdapSettings from "./ldap-settings";
 import OidcSettings from "./oidc-settings";
 import SamlSettings from "./saml-settings";
+import ScimSettings from "./scim-settings";
 import { Section } from "./settings";
 
 /** 登录方式：LDAP / AD 与企业统一登录（OIDC / SAML），从系统设置拆出来。 */
@@ -33,6 +34,9 @@ export default function AdminAuth() {
         </Section>
         <Section id="auth-oidc-secondary" title={t("oidcAdmin.secondary.title")} desc={t("oidcAdmin.secondary.desc")}>
           {other ? <OidcSettings key={other} slot="secondary" only={other} /> : <p className="text-sm text-neutral-600">{t("oidcAdmin.secondary.needPrimary")}</p>}
+        </Section>
+        <Section id="auth-scim" title={t("scimAdmin.title")}>
+          <ScimSettings />
         </Section>
       </div>
     </div>
