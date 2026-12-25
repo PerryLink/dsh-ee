@@ -76,7 +76,7 @@ dsh-ee is not an AI runtime. **Inference and tool calls run in each employee's l
 - **OpenAI-compatible model gateway**: plug in DeepSeek or any other OpenAI-compatible upstream and expose one set of model names. A model can sit on several upstreams with automatic failover. Each account gets a monthly token quota and a list of allowed models. DeepSeek's beta FIM and chat-prefix completions are passed through as-is under `/beta/*`.
 - **One-command onboarding**: run `curl -fsSL <dsh-ee>/setup.sh | sh` (or `irm <dsh-ee>/setup.ps1 | iex` on Windows) and confirm a device code in the browser. A single unified token (`ee_at_…`) then configures the npm registry, models and capability hub.
 - **Third-party harness access**: register an API client (`client_id` / `client_secret`) per integration; CI or another harness exchanges it for a short-lived `ee_at_` token via `client_credentials` instead of holding an admin token. Scopes are capped by the owning account, the secret is stored as a hash and shown once, and every exchange is audited.
-- **Identity and governance**: local accounts plus LDAP / AD, TOTP multi-factor authentication, RBAC, menus you can edit at runtime, an audit log, privileged access reviews, and analytics broken down by department, capability, model and endpoint.
+- **Identity and governance**: local accounts plus LDAP / AD, OIDC / SAML single sign-on, TOTP multi-factor authentication, RBAC, menus you can edit at runtime, an audit log, privileged access reviews, and analytics broken down by department, capability, model and endpoint.
 - **Runs on domestic infrastructure**: a single static Go binary for linux/amd64 and arm64. Runs on OceanBase or TiDB and works fully offline.
 
 ## Architecture
@@ -269,7 +269,7 @@ CI (`.github/workflows/ci.yml`) builds the UI, runs the Go tests against TiDB, r
 
 dsh-ee is in early development (v0.x). APIs and schemas may change between releases. Known gaps:
 
-- OIDC login is implemented once an administrator configures an identity provider; local accounts and LDAP / AD also work.
+- OIDC / SAML login is implemented once an administrator configures an identity provider; local accounts and LDAP / AD also work.
 - DSH Desktop distribution reads the official release feeds, verifies sha512, and can mirror installers locally.
 - Mostly single-instance oriented: caches and preload jobs live in process memory; login failure limits and device-code / API client IP rate limits are shared through the database. Tarballs can use S3/MinIO object storage; the rest of the data directory stays on local disk.
 

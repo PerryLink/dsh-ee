@@ -42,9 +42,10 @@ export default function Login() {
   const sso = methods.data?.oidc ?? null;
   // 飞书和钉钉同时开着时的第二个登录入口
   const sso2 = methods.data?.oidc_secondary ?? null;
+  const saml = methods.data?.saml ?? null;
   const demo = methods.data?.demo ?? null;
   // 企业统一登录失败时，回调把原因放在 oidc_error 里带回来
-  const ssoError = params.get("oidc_error");
+  const ssoError = params.get("saml_error") ?? params.get("oidc_error");
   // 从 DSH 自动登录的会话只带员工权限：带 reauth=1 进来时照常显示登录表单
   const reauth = params.get("reauth") === "1" && !!user?.limited;
   const handoffExpired = params.get("handoff") === "expired";
@@ -194,14 +195,21 @@ export default function Login() {
             </Button>
           </Notice>
         )}
-        {sso && !mfaToken && (
+        {(sso || saml) && !mfaToken && (
           <>
-            <a href={`/api/auth/oidc/start?next=${encodeURIComponent(next)}`} className={buttonCls("primary", "lg", "mt-6 w-full")}>
-              {t("ssoLogin.button", { name: sso.name })}
-            </a>
+            {sso && (
+              <a href={`/api/auth/oidc/start?next=${encodeURIComponent(next)}`} className={buttonCls("primary", "lg", "mt-6 w-full")}>
+                {t("ssoLogin.button", { name: sso.name })}
+              </a>
+            )}
             {sso2 && (
               <a href={`/api/auth/oidc/start?provider=${sso2.provider}&next=${encodeURIComponent(next)}`} className={buttonCls("secondary", "lg", "mt-3 w-full")} data-sso-secondary="">
                 {t("ssoLogin.button", { name: sso2.name })}
+              </a>
+            )}
+            {saml && (
+              <a href={`/api/auth/saml/start?next=${encodeURIComponent(next)}`} className={buttonCls(sso ? "secondary" : "primary", "lg", sso ? "mt-3 w-full" : "mt-6 w-full")} data-sso-saml="">
+                {t("ssoLogin.button", { name: saml.name })}
               </a>
             )}
             <div className="mt-5 flex items-center gap-3 text-xs text-neutral-500">
@@ -211,7 +219,7 @@ export default function Login() {
             </div>
           </>
         )}
-        <div className={sso ? "mt-4 space-y-4" : "mt-6 space-y-4"}>
+        <div className={sso || saml ? "mt-4 space-y-4" : "mt-6 space-y-4"}>
           {mfaToken ? (
             <label className="block">
               <span className="mb-1.5 block text-[13px] font-medium text-neutral-700">{t("login.mfaCode")}</span>
@@ -259,7 +267,7 @@ export default function Login() {
             <ErrorNote>{error ?? bootError ?? t("ssoLogin.failed", { error: ssoError })}</ErrorNote>
           </div>
         )}
-        <Button type="submit" size="lg" variant={sso && !mfaToken ? "secondary" : "primary"} className="mt-6 w-full" disabled={busy || (mfaToken ? otp.length !== 6 : !username || !password)}>
+        <Button type="submit" size="lg" variant={(sso || saml) && !mfaToken ? "secondary" : "primary"} className="mt-6 w-full" disabled={busy || (mfaToken ? otp.length !== 6 : !username || !password)}>
           {busy && <Spinner />}
           {busy ? t(mfaToken ? "login.mfaVerifying" : "login.submitting") : t(mfaToken ? "login.mfaVerify" : "login.submit")}
         </Button>
