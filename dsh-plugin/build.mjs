@@ -1,7 +1,11 @@
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 
-execFileSync("npx", ["tsc", "--noEmit"], { stdio: "inherit" });
+const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
+execFileSync(npxCmd, ["tsc", "--noEmit"], {
+  stdio: "inherit",
+  shell: process.platform === "win32",
+});
 await build({
   entryPoints: ["src/index.ts"],
   bundle: true,

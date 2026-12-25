@@ -131,7 +131,7 @@ export async function apply(ctx: any): Promise<void> {
   ctx.effect(() => registerBrand(ctx, brandStore, { createElement, useState, useEffect }));
 
   await ctx.remote.$mount(clientRemote);
-  ctx.inject(["remote.dshEE"], async (remoteCtx: any) => {
+  ctx.inject(["remote:dshEE"], async (remoteCtx: any) => {
     const remote = remoteCtx.remote.dshEE;
     const overview = createOverviewStore(remote);
     // 设置页不等品牌：连不上 dsh-ee 时正是要靠它改地址

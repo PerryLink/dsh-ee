@@ -23585,7 +23585,7 @@ async function apply(ctx) {
   ctx.effect(() => brandStore.subscribe(() => saveCachedBrand(brandStore.get())));
   ctx.effect(() => registerBrand(ctx, brandStore, { createElement: import_react5.createElement, useState: import_react5.useState, useEffect: import_react5.useEffect }));
   await ctx.remote.$mount(clientRemote);
-  ctx.inject(["remote.dshEE"], async (remoteCtx) => {
+  ctx.inject(["remote:dshEE"], async (remoteCtx) => {
     const remote = remoteCtx.remote.dshEE;
     const overview = createOverviewStore(remote);
     registerServerSettings(ctx, { createElement: import_react5.createElement, useState: import_react5.useState, useEffect: import_react5.useEffect, remote, unwrapRemote, label: "dsh-ee", onSaved: () => void overview.refresh() });
