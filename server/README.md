@@ -12,7 +12,7 @@ Go 写的 dsh-ee 服务端。目前实现：
 - **LDAP / AD 登录**：员工用公司域账号登录网页与 `npm login`；首次登录自动开通，每次登录同步显示名、部门、邮箱与组映射的角色；每小时核对目录，离职（被删除或在 AD 里禁用）的账号自动禁用。详见下文「LDAP / AD」。
 - **SAML 2.0 企业统一登录**：支持 SP 发起的 SAML 登录（HTTP-Redirect AuthnRequest、HTTP-POST Response、RSA-SHA256 签名、加密断言、IdP 签名校验），自动建号或预建账号首次绑定，属性映射到用户名 / 显示名 / 邮箱 / 部门。详见 [../docs/saml.md](../docs/saml.md)。
 - **SCIM 2.0 用户开通/停用**：企业 IdP 用独立 Bearer 令牌调用 `/scim/v2/Users` 预建或停用 OIDC 账号；管理员在「登录方式」生成/撤销令牌。当前支持 Users（`userName` / `externalId` 过滤），Groups 未实现；SCIM 预建账号首次用 OIDC 登录时绑定身份，本地与 LDAP 账号不受 SCIM 管理。详见 [../docs/scim.md](../docs/scim.md)。
-- **运营统计与审计日志**：按本地日期统计能力安装、模型调用与 Token（含推理 / 缓存命中细项），按部门、能力、模型、终端（npm 客户端 User-Agent 里的系统与架构）汇总；登录、账号与权限、模型接入、设置、发布与审核等操作写入审计日志，并可通过 `DSH_EE_AUDIT_WEBHOOK_URL` 增量外发到 SIEM / webhook（见 [docs/operations.md](../docs/operations.md) §7.2）。
+- **运营统计与审计日志**：按本地日期统计能力安装、模型调用与 Token（含推理 / 缓存命中细项），按部门、能力、模型、终端（npm 客户端 User-Agent 里的系统与架构）汇总；登录、账号与权限、模型接入、设置、发布与审核等操作写入审计日志，并可通过 `DSH_EE_AUDIT_WEBHOOK_URL` 增量外发到 SIEM / webhook（见 [docs/operations.md](../docs/operations.md) §7.3）。
 - **能力中心**：技能、提示词、微应用与企业连接的版本、审核、可用范围（部门 / 角色 / 指定人）与下发方式（自动生效 / 自己启用）；插件也可以设范围与「自动安装」。详见下文「能力中心与 DSH 接入」。
 - **单文件部署**：前端在构建时嵌进二进制（`internal/webui`），同一个端口提供界面与全部接口。部署方式见 [../deploy](../deploy/README.md)。
 - **OpenAI Responses API 兼容入口**：`POST /v1/responses`（v0，另有 DeepSeek 习惯的等价别名 `POST /responses`），Codex / OpenAI Agents SDK 等按 Responses 协议写的客户端可用同一枚企业令牌接入。`vendor=deepseek` 的上游走**原生透传**（只改 model 后转发 `<base>/responses`；响应/SSE 逐字节转发，保留 web_search、citations、refusal、title、image/file 等；dsh-ee 只做鉴权/额度/限流/用量记账），其它 vendor 走 **chat completions 转换层（降级）**：只支持 function 工具子集、流式为完整结果回放。故障转移只在同协议/厂商内进行，详见 [../docs/dev/responses-api.md](../docs/dev/responses-api.md)。

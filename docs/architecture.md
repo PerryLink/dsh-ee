@@ -39,7 +39,7 @@ dsh-ee 的运行时只有三样东西：
 | 扩展 | `server/internal/extension` | 清单解析、静态检查、报告、运行期；`exttest` 是 `extension dev/test/call` 用的模拟 dsh-ee |
 | 主密钥与加密 | `server/internal/secret` | AES-256-GCM 加密存库的上游凭据/扩展共享凭据；sha256 存令牌摘要 |
 | 员工身份令牌 | `server/internal/eejwt` | 服务扩展调用的 `ee_jwt` 签名、JWKS、密钥轮换 |
-| 登录方式 | `server/internal/api/auth.go`、`ldap.go`、`oidc.go`、`feishu.go` | 本地账号、LDAP/AD、OIDC、飞书免登；会话 cookie |
+| 登录方式 | `server/internal/api/auth.go`、`ldap.go`、`oidc.go`、`saml.go`、`feishu.go`、`mfa.go` | 本地账号、LDAP/AD、OIDC、SAML 2.0、飞书免登；密码登录可再要求 TOTP 多因素认证；会话 cookie |
 | SCIM 账号同步 | `server/internal/api/scim.go`、`internal/store/scim.go` | SCIM 2.0 Users：IdP 令牌预建/停用 OIDC 账号；只管理 SCIM 绑定的账号，Groups 未实现 |
 | 知识库 | `server/internal/kb` | 文档解析、切片、检索索引（进程内）、知识库 API |
 | 数据中台 | `server/internal/datahub` | 独立的 `<主库名>_data` 库、上传的数据集、只读账号 |
@@ -146,8 +146,8 @@ tarball 按 sha512 存进 DSH_EE_DATA_DIR/blobs，或配置 DSH_EE_S3_* 后存�
 
 | 域 | 主要表 |
 |---|---|
-| 账号与权限 | `users`、`roles`、`role_permissions`、`permissions`、`user_roles`、`menus`、`recovery_accounts` |
-| 登录与令牌 | `sessions`、`access_tokens`、`api_keys`、`npm_tokens`、`device_codes`、`agent_confirms`、`user_credentials`、`scim_tokens`、`scim_user_links`、`ephemeral_states`（一次性状态：web link / 接入码 / OIDC state） |
+| 账号与权限 | `users`、`roles`、`role_permissions`、`permissions`、`user_roles`、`menus`、`recovery_accounts`、`access_reviews`、`access_review_items`（特权访问评审快照与决定） |
+| 登录与令牌 | `sessions`、`access_tokens`、`api_keys`、`npm_tokens`、`device_codes`、`agent_confirms`、`user_credentials`、`user_mfa`、`scim_tokens`、`scim_user_links`、`ephemeral_states`（一次性状态：web link / 接入码 / OIDC state）、`login_limits`（登录失败共享限流与锁定）、`ip_rate_limits`（设备码 / API 客户端按 IP 共享限流） |
 | 模型 | `providers`、`models`、`usage_logs` |
 | npm 源 | `npm_packages`、`npm_versions`、`npm_downloads`、`sync_jobs` |
 | 能力中心 | `assets`、`asset_versions`、`asset_subscriptions`、`asset_usage`、`app_rows` |
@@ -170,19 +170,19 @@ tarball 按 sha512 存进 DSH_EE_DATA_DIR/blobs，或配置 DSH_EE_S3_* 后存�
 
 ### 4.3 进程内状态（不持久化）
 
-- 登录失败限流（按（用户名, IP）5 次失败锁 15 分钟、按登录 IP 固定窗口）已改为数据库共享（`login_limits`，只存 key 的 sha256），多实例合计一份失败次数，数据库不可用时退回进程内计数；设备码按 IP 限流仍在进程内存；`/v1/*`、`/mcp` 与 `/npm/*` 的每令牌限流已改为数据库共享固定窗口（`shared_rate_limits`），多实例合计一份额度（协议面用 `DSH_EE_RATE_LIMIT`，npm 源用 `DSH_EE_NPM_RATE_LIMIT`，两份额度分开计数）。
+- 登录失败限流（按（用户名, IP）5 次失败锁 15 分钟、按登录 IP 固定窗口）已改为数据库共享（`login_limits`，只存 key 的 sha256），多实例合计一份失败次数，数据库不可用时退回进程内计数；设备码与 API 客户端换令牌的按 IP 限流已改为数据库共享（`ip_rate_limits`）；`/v1/*`、`/mcp` 与 `/npm/*` 的每令牌限流已改为数据库共享固定窗口（`shared_rate_limits`），多实例合计一份额度（协议面用 `DSH_EE_RATE_LIMIT`，npm 源用 `DSH_EE_NPM_RATE_LIMIT`，两份额度分开计数）。
 - npm 按需回源的并发闸门（默认 16 个名额，满员有界排队最多 60s）与缓存用量计数是进程内的：闸门每实例一份；缓存总量上限（`DSH_EE_NPM_CACHE_MAX_BYTES`）按「启动扫描 `blobs/` + 本实例新增写入累加」统计，并在写盘前距上次全量扫描超过 5 分钟时同步重扫一次，多实例共用同一块盘时低估最多持续一个扫描周期（仍非实时精确；扫盘会阻塞那一次写请求，目录越大越明显）。
 - 上游 packument 内存缓存、知识库关键词索引、流式响应、MCP 事件流。
 - 预载/导入任务：任务记录在 `sync_jobs`，进程重启时启动阶段会把本实例「运行中」的任务标为失败（`FailRunningJobs`，按 `sync_jobs.owner` 归属），不会自动续跑。
 - **已经不在进程内**：一次性状态（从 DSH 打开网页的 handoff code、开始使用接入码、OIDC state/PKCE）存在共享表 `ephemeral_states`，多个实例共享同一份语义；一次性和过期判断都在数据库上做，数据库不可用时直接失败（见 [operations.md](./operations.md) §9.2）。
 - 后台周期任务（LDAP/飞书同步、知识源同步、上游新版本检查、接入插件发布、Desktop 版本同步、到期与清理任务）不在进程内存里排队：每轮先抢数据库表 `background_leases` 里的一条租约，只有持租实例执行（`internal/lease`）；执行中续约，任务结束/优雅停机释放，进程崩溃则 TTL 到期后由其他实例接管。数据库不可用时该轮跳过并记日志，不会退化成每个实例都跑。
-- 其余进程内状态（设备码按 IP 限流、packument 缓存、知识库索引、MCP 事件流、能力目录变化通知）仍是每个实例一份：多实例部署需要把它们移出进程内存（设计）。
+- 其余进程内状态（packument 缓存、知识库索引、MCP 事件流、能力目录变化通知）仍是每个实例一份：多实例部署需要把它们移出进程内存（设计）。
 
 ## 5. 认证、授权与信任边界
 
 ### 5.1 网页会话
 
-- 登录方式：本地账号（bcrypt）、LDAP/AD、OIDC、飞书免登；本地账号优先——库里有同名本地账号时不会落到目录验证。SCIM 2.0 用独立的 `scim_…` Bearer 令牌预建 / 停用 OIDC 账号，第一次 OIDC 登录时按用户名认领并绑定 `sub`；详见 [scim.md](./scim.md)。
+- 登录方式：本地账号（bcrypt）、LDAP/AD、OIDC、SAML 2.0、飞书免登；本地账号优先——库里有同名本地账号时不会落到目录验证。SAML 的 SP 元数据、签名与属性映射见 [saml.md](./saml.md)。密码登录可再要求 TOTP；启用后密码通过先返回 `mfa_required` 与短期 `mfa_token`，再提交 6 位验证码完成登录。SCIM 2.0 用独立的 `scim_…` Bearer 令牌预建 / 停用 OIDC 账号，第一次 OIDC 登录时按用户名认领并绑定 `sub`；详见 [scim.md](./scim.md)。
 - 会话 cookie：HttpOnly、SameSite=Lax、`Secure` 由 `DSH_EE_COOKIE_SECURE` 控制；`DSH_EE_SESSION_TTL` 默认 168h；密码修改后所有会话失效；禁用/重置用户会踢下线。
 - 成功/失败登录都写审计（`auth.login` / `auth.login_failed`）；连续失败 5 次锁 15 分钟。
 
@@ -229,14 +229,14 @@ tarball 按 sha512 存进 DSH_EE_DATA_DIR/blobs，或配置 DSH_EE_S3_* 后存�
 | 数据 | 位置 | 内容 |
 |---|---|---|
 | 操作审计 | `audit_logs`，`GET /api/admin/audit`（按动作、操作人、时间、关键词过滤） | 登录/密码、用户/角色/权限/菜单、模型接入、设置、发布与审核、扩展与连接、数据中台、DSH 分发、npm 令牌等；`via` 区分 `user`/`token`/`agent`/`system`/`cli`，Agent 与令牌操作会记工具名和令牌 ID |
-| 审计外发 | `audit_forward_state`、后台任务 `audit.webhook` | 可选 webhook 增量投递（`DSH_EE_AUDIT_WEBHOOK_URL`），按 `audit_logs.id` 游标批量发送、HMAC 可选；见 [operations.md](./operations.md) §7.2 |
+| 审计外发 | `audit_forward_state`、后台任务 `audit.webhook` | 可选 webhook 增量投递（`DSH_EE_AUDIT_WEBHOOK_URL`），按 `audit_logs.id` 游标批量发送、HMAC 可选；见 [operations.md](./operations.md) §7.3 |
 | 模型用量 | `usage_logs` | 账号、令牌、模型、上游、prompt/completion/token 数、状态码、耗时；`/api/admin/stats` 与运营报表读它 |
 | npm 下载 | `npm_downloads` | 每次 tarball 下载（安装审计与企业内热门） |
 | 连接调用 | `connection_calls` | 用户、工具、连接、扩展、auth_mode；写确认另记 `args_sha256` |
 | 运行日志 | 进程 stderr（slog TextHandler） | 启动/关闭、每个 HTTP 请求（method/path/status/ms/request_id，启用追踪时带 trace_id）、慢请求 WARN、后台任务告警、审计写失败等；没有日志级别配置、轮转或 syslog（设计） |
 | 健康检查 | `GET /healthz` | 公开，返回 `{"status":"ok","version":"…"}`；**只证明进程活着，不检查数据库** |
 
-指标接口见 [operations.md](./operations.md) §7.1；链路追踪和慢请求日志见 §7.2 与 §7。审计导出/保留期设置、日志级别开关/轮转等仍在 [roadmap.md](./roadmap.md) §4「企业级运行能力」里列为后续工作。
+指标接口见 [operations.md](./operations.md) §7.1；链路追踪和慢请求日志见 [operations.md](./operations.md) §7.2 与 §7。审计 webhook 外发见 [operations.md](./operations.md) §7.3；日志级别开关/轮转等仍在 [roadmap.md](./roadmap.md) §4「企业级运行能力」里列为后续工作。
 
 ## 7. 独立 PR（尚未合入）与明确没有实现
 
@@ -244,12 +244,12 @@ tarball 按 sha512 存进 DSH_EE_DATA_DIR/blobs，或配置 DSH_EE_S3_* 后存�
 
 | 能力 | 现状 | 参考 |
 |---|---|---|
-| 多实例完整横向扩展 | 周期后台任务已有租约选主（`background_leases`，见 §4.3 与 [operations.md](./operations.md) §9.2）；登录/设备码限流、缓存、预载任务、MCP 事件流仍在进程内存，每令牌限流已用数据库共享固定窗口（`shared_rate_limits`）；内容寻址 blob 可用对象存储，其他数据文件仍在本地磁盘，启动迁移已用数据库行锁串行化（`migration_lock`），作业级归属已按实例（主机名+监听地址）做（`sync_jobs.owner`，启动时只中断本实例与升级前无归属的任务），管理员触发的镜像任务仍可能在滚动升级期间被新实例标中断 | [operations.md](./operations.md) §9.2、[server/README.md](../server/README.md) 已知限制 |
+| 多实例完整横向扩展 | 周期后台任务已有租约选主（`background_leases`，见 §4.3 与 [operations.md](./operations.md) §9.2）；缓存、预载任务、MCP 事件流仍在进程内存；登录失败限流（`login_limits`）、设备码与 API 客户端 IP 限流（`ip_rate_limits`）、每令牌限流（`shared_rate_limits`）已用数据库共享；内容寻址 blob 可用对象存储，其他数据文件仍在本地磁盘，启动迁移已用数据库行锁串行化（`migration_lock`），作业级归属已按实例（主机名+监听地址）做（`sync_jobs.owner`，启动时只中断本实例与升级前无归属的任务），管理员触发的镜像任务仍可能在滚动升级期间被新实例标中断 | [operations.md](./operations.md) §9.2、[server/README.md](../server/README.md) 已知限制 |
 | 对象存储 | 内容寻址 blob（tarball、知识库原件、包源文件等）支持 S3/MinIO（`DSH_EE_S3_*`）；品牌图、Desktop 安装包、运行产物仍在本地 `DSH_EE_DATA_DIR` | [operations.md](./operations.md) §3、§9.2 |
-| 备份/恢复工具 | 仓库没有内置命令；`.env` 必须和数据库一起备份 | [operations.md](./operations.md)、[roadmap.md](./roadmap.md) 阶段 C |
+| 备份/恢复工具 | 内置离线 `dsh-ee backup create/restore`；没有定时、增量或时间点备份；`.env` 必须单独备份 | [operations.md](./operations.md) §6.1 |
 | 指标/追踪/慢请求日志 | 指标接口见 operations §7.1；慢请求 WARN 与 OpenTelemetry 链路追踪已实现（§7、§7.2） | [operations.md](./operations.md) §7 |
 | 日志级别/轮转/syslog | 固定 Info 级别写 stderr | 同上 |
-| 审计导出、保留期、外发 | 已支持 webhook 增量外发；导出与保留期设置未实现 | roadmap 阶段「企业级运行能力」 |
+| 审计导出、保留期、外发 | 已支持按筛选导出 CSV / JSONL、按保留期自动清理、webhook 增量外发 | [operations.md](./operations.md) §7.3 |
 | MCP `tools/list` 分页、写确认结构化 `_meta` | 基线一次全量 + 文本确认；见 PR #128，合并后生效 | [troubleshooting.md](./troubleshooting.md) §4.2 |
 | CORS（浏览器内第三方 Harness） | 见 PR #127（白名单 `DSH_EE_CORS_ORIGINS`，默认关闭），合并后生效 | [l1-client.md](./l1-client.md) |
 | Git 安装、自动升级、作者自助发布 | 没有；安装只经管理员。扩展签名、企业目录登记、版本回滚已做最小闭环 | [plugins.md](./plugins.md) §9 |
