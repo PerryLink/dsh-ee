@@ -205,6 +205,7 @@ type Server struct {
 	opts                  Options
 	log                   *slog.Logger
 	limiter               *loginLimiter
+	mfaLimiter            *loginLimiter
 	loginIPLimiter        *loginIPLimiter
 	deviceCodeRate        *ipRate
 	deviceTokenRate       *ipRate
@@ -338,7 +339,7 @@ func New(st *store.Store, box *secret.Box, opts Options, log *slog.Logger) *Serv
 	}
 	up = tracing.WrapClient(up)
 	opts.OIDCClient = tracing.WrapClient(opts.OIDCClient)
-	s := &Server{store: st, box: box, opts: opts, log: log, leases: opts.BackgroundLeases, limiter: newLoginLimiter(), deviceCodeRate: newIPRate(deviceCodePerMinute), deviceTokenRate: newIPRate(deviceTokenPerMinute), trustedProxies: opts.TrustedProxies, upstream: up, connectKick: make(chan struct{}, 1), elevationKick: make(chan struct{}, 1), streamsDone: make(chan struct{})}
+	s := &Server{store: st, box: box, opts: opts, log: log, leases: opts.BackgroundLeases, limiter: newLoginLimiter(), mfaLimiter: newLoginLimiter(), deviceCodeRate: newIPRate(deviceCodePerMinute), deviceTokenRate: newIPRate(deviceTokenPerMinute), trustedProxies: opts.TrustedProxies, upstream: up, connectKick: make(chan struct{}, 1), elevationKick: make(chan struct{}, 1), streamsDone: make(chan struct{})}
 	s.teamComputer = s.runtimeTeamComputer
 	if opts.RateLimitPerMinute > 0 {
 		s.tokenRate = newTokenRate(opts.RateLimitPerMinute, opts.RateLimitWindow)
