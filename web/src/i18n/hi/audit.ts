@@ -39,7 +39,9 @@ export default {
       "data": "डेटा हब",
       "directory": "एंटरप्राइज़ निर्देशिका",
       "client": "API क्लाइंट",
-      "audit": "ऑडिट"
+      "audit": "ऑडिट",
+      "access_review": "एक्सेस समीक्षाएँ",
+      "scim": "SCIM"
     },
     "colTime": "समय",
     "colActor": "कार्रवाई करने वाला",
@@ -67,7 +69,10 @@ export default {
       "auth": {
         "login": "साइन इन",
         "login_failed": "साइन-इन विफल",
-        "password_change": "पासवर्ड बदला"
+        "password_change": "पासवर्ड बदला",
+        "mfa_enable": "बहु-कारक प्रमाणीकरण सक्षम किया",
+        "mfa_disable": "बहु-कारक प्रमाणीकरण अक्षम किया",
+        "mfa_reset": "बहु-कारक प्रमाणीकरण रीसेट किया"
       },
       "user": {
         "create": "उपयोगकर्ता बनाया",
@@ -175,6 +180,10 @@ export default {
         "bind": "एंटरप्राइज़ पहचान बाइंड की",
         "feishu_sync": "Feishu संगठन सिंक किया", "dingtalk_sync": "DingTalk संगठन सिंक किया", "identity_link": "Feishu / DingTalk पहचान जोड़ी", "identity_unlink": "Feishu / DingTalk पहचान का जोड़ हटाया"
       },
+      "scim": {
+        "token_create": "SCIM टोकन बनाया",
+        "token_revoke": "SCIM टोकन रद्द किया"
+      },
       "access": {
         "request": "पहुँच का अनुरोध किया"
       },
@@ -241,6 +250,11 @@ export default {
       },
       "audit": {
         "export": "ऑडिट लॉग निर्यात किया"
+      },
+      "access_review": {
+        "create": "एक्सेस समीक्षा बनाई",
+        "decide": "समीक्षा आइटम पर निर्णय किया",
+        "close": "एक्सेस समीक्षा बंद की"
       }
     }
   }

@@ -188,6 +188,7 @@ export default function AdminUsers() {
               </span>
             )}
             {u.auth_source === "oidc" && <Badge tone="brand">{t("ssoLogin.badge")}</Badge>}
+            {u.auth_source === "saml" && <Badge tone="brand">{t("ssoLogin.samlBadge")}</Badge>}
           </div>
         </>
       ),
@@ -285,7 +286,18 @@ export default function AdminUsers() {
                     <KeyRound /> {t("users.resetPassword")}
                   </DropdownMenuItem>
                 )}
-                {canManage && !self && u.auth_source === "oidc" && u.external_dn && (
+                {canManage && !self && u.auth_source !== "oidc" && u.auth_source !== "saml" && (
+                  <DropdownMenuItem
+                    onSelect={async () => {
+                      if (!(await confirm({ kind: "reset", description: t("users.resetMfaConfirm", { name: u.username }) }))) return;
+                      const r = await run(() => api.resetUserMfa(u.id));
+                      notify(r.ok ? t("users.resetMfaDone", { name: u.username }) : r.error);
+                    }}
+                  >
+                    <ShieldCheck /> {t("users.resetMfa")}
+                  </DropdownMenuItem>
+                )}
+                {canManage && !self && (u.auth_source === "oidc" || u.auth_source === "saml") && u.external_dn && (
                   <DropdownMenuItem
                     onSelect={async () => {
                       if (!(await confirm({ kind: "unbind", description: t("users.unbindConfirm", { name: u.username }) }))) return;

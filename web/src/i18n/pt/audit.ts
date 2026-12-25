@@ -40,6 +40,8 @@ export default {
       directory: "Diretório da empresa",
       client: "Cliente de API",
       audit: "Auditoria",
+      access_review: "Revisões de acesso",
+      scim: "SCIM",
     },
     colTime: "Hora",
     colActor: "Operador",
@@ -68,6 +70,9 @@ export default {
         login: "Login",
         login_failed: "Falha no login",
         password_change: "Alterar senha",
+        mfa_enable: "Ativou a autenticação multifator",
+        mfa_disable: "Desativou a autenticação multifator",
+        mfa_reset: "Redefiniu a autenticação multifator",
       },
       user: {
         create: "Criar usuário",
@@ -175,6 +180,10 @@ export default {
         bind: "Vincular identidade corporativa",
         feishu_sync: "Sincronização da organização Feishu", dingtalk_sync: "Sincronização da organização DingTalk", identity_link: "Vincular identidade Feishu / DingTalk", identity_unlink: "Desvincular identidade Feishu / DingTalk",
       },
+      scim: {
+        token_create: "Criou um token SCIM",
+        token_revoke: "Revogou um token SCIM",
+      },
       access: {
         request: "Solicitar acesso",
       },
@@ -241,6 +250,11 @@ export default {
       },
       audit: {
         export: "Exportou o log de auditoria",
+      },
+      access_review: {
+        create: "Criou revisão de acesso",
+        decide: "Decidiu item da revisão",
+        close: "Fechou revisão de acesso",
       },
     },
   },

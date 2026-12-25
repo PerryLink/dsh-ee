@@ -20,7 +20,12 @@ const (
 	auditLoginFailed    = "auth.login_failed"
 	auditPasswordChange = "auth.password_change"
 	// 管理员导出审计记录：导出本身也属于审计动作，便于事后回答「谁在何时导出了什么范围」。
-	auditExport = "audit.export"
+	auditExport          = "audit.export"
+	auditMFAEnable       = "auth.mfa_enable"
+	auditMFADisable      = "auth.mfa_disable"
+	auditMFAReset        = "auth.mfa_reset"
+	auditScimTokenCreate = "scim.token_create"
+	auditScimTokenRevoke = "scim.token_revoke"
 
 	// 跨站嵌入 v1（embed.go）：签发一次性 code、撤销 ee_emb_ 会话、拒绝来源/应用等
 	auditEmbedCreate = "embed.session_create"
@@ -31,6 +36,10 @@ const (
 	auditUserUpdate = "user.update"
 	auditUserRoles  = "user.roles"
 	auditUserQuota  = "user.quota"
+	// 访问评审：创建快照、逐项保留 / 撤销、关闭。
+	auditAccessReviewCreate = "access_review.create"
+	auditAccessReviewDecide = "access_review.decide"
+	auditAccessReviewClose  = "access_review.close"
 	// 登录 / 目录同步时组映射会造成互斥角色，跳过了冲突的映射角色（admin_policy.go syncedRoles）
 	auditUserRolesMappingDropped = "user.roles_mapping_dropped"
 
@@ -350,4 +359,41 @@ func (s *Server) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, auditExport, "audit", detail)
+}
+
+// runAuditRetention 每小时按系统设置清理一次过期审计记录；多实例下用租约选主。
+func (s *Server) runAuditRetention(ctx context.Context) {
+	for {
+		s.runLeased(ctx, leaseAuditRetention, func(ctx context.Context) {
+			s.pruneAudit(ctx)
+		})
+		timer := time.NewTimer(time.Hour)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *Server) pruneAudit(ctx context.Context) {
+	settings, err := s.appSettings(ctx)
+	if err != nil {
+		s.log.Warn("读取审计保留设置失败", "err", err)
+		return
+	}
+	days := settings.Audit.RetentionDays
+	if days <= 0 {
+		return
+	}
+	before := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
+	n, err := s.store.PurgeAudit(ctx, before)
+	if err != nil {
+		s.log.Warn("清理过期审计日志失败", "err", err)
+		return
+	}
+	if n > 0 {
+		s.log.Info("清理过期审计日志", "days", days, "deleted", n, "before", before.Format(time.RFC3339))
+	}
 }

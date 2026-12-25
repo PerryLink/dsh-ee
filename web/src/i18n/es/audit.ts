@@ -39,7 +39,9 @@ export default {
       "data": "Hub de datos",
       "directory": "Directorio empresarial",
       "client": "Clientes de API",
-      "audit": "Auditoría"
+      "audit": "Auditoría",
+      "access_review": "Revisiones de acceso",
+      "scim": "SCIM"
     },
     "colTime": "Hora",
     "colActor": "Actor",
@@ -67,7 +69,10 @@ export default {
       "auth": {
         "login": "Inició sesión",
         "login_failed": "Error de inicio de sesión",
-        "password_change": "Cambió la contraseña"
+        "password_change": "Cambió la contraseña",
+        "mfa_enable": "Activó la autenticación multifactor",
+        "mfa_disable": "Desactivó la autenticación multifactor",
+        "mfa_reset": "Restableció la autenticación multifactor"
       },
       "user": {
         "create": "Creó un usuario",
@@ -175,6 +180,10 @@ export default {
         "bind": "Vinculó una identidad SSO",
         "feishu_sync": "Sincronizó la organización de Feishu", "dingtalk_sync": "Sincronizó la organización de DingTalk", "identity_link": "Vinculó una identidad de Feishu / DingTalk", "identity_unlink": "Desvinculó una identidad de Feishu / DingTalk"
       },
+      "scim": {
+        "token_create": "Creó un token SCIM",
+        "token_revoke": "Revocó un token SCIM"
+      },
       "access": {
         "request": "Solicitó acceso"
       },
@@ -241,6 +250,11 @@ export default {
       },
       "audit": {
         "export": "Exportó el registro de auditoría"
+      },
+      "access_review": {
+        "create": "Creó una revisión de acceso",
+        "decide": "Decidió un elemento de revisión",
+        "close": "Cerró una revisión de acceso"
       }
     }
   }

@@ -39,6 +39,8 @@ export default {
       directory: "Enterprise directory",
       client: "API clients",
       audit: "Audit",
+      access_review: "Access reviews",
+      scim: "SCIM",
     },
     colTime: "Time",
     colActor: "Actor",
@@ -57,7 +59,7 @@ export default {
     exportJsonl: "Export JSONL",
     empty: "No matching records.",
     actions: {
-      auth: { login: "Signed in", login_failed: "Sign-in failed", password_change: "Changed password" },
+      auth: { login: "Signed in", login_failed: "Sign-in failed", password_change: "Changed password", mfa_enable: "Enabled multi-factor authentication", mfa_disable: "Disabled multi-factor authentication", mfa_reset: "Reset multi-factor authentication" },
       user: { create: "Created user", update: "Updated user", roles: "Assigned roles", quota: "Changed quota", create_bot: "Created bot", roles_mapping_dropped: "Skipped exclusive mapped roles" },
       role: { create: "Created role", update: "Updated role", delete: "Deleted role" },
       permission: { create: "Created permission", delete: "Deleted permission" },
@@ -79,6 +81,7 @@ export default {
       extension: { install: "Installed or upgraded an extension", rollback: "Rolled back an extension version" },
       connect: { publish: "Published connect plugin" },
       oidc: { update: "Changed OIDC config", bind: "Bound SSO identity", feishu_sync: "Synced Feishu organization", dingtalk_sync: "Synced DingTalk organization", identity_link: "Linked a Feishu / DingTalk identity", identity_unlink: "Unlinked a Feishu / DingTalk identity" },
+      scim: { token_create: "Created SCIM token", token_revoke: "Revoked SCIM token" },
       access: { request: "Requested access" },
       app: { export: "Exported app", import: "Imported app" },
       demo: { clear: "Cleared demo data", import: "Imported demo data" },
@@ -93,6 +96,7 @@ export default {
       client: { create: "Created API client", revoke: "Disabled API client" },
       files: { upload: "Uploaded file", delete: "Deleted file", list: "Listed files" },
       audit: { export: "Exported audit log" },
+      access_review: { create: "Created access review", decide: "Decided review item", close: "Closed access review" },
     },
   },
 } satisfies Messages<typeof zh>;

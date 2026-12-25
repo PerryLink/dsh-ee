@@ -73,7 +73,7 @@ dsh-ee 本身不跑 AI：**推理与工具调用都在员工本机的 DSH 里**�
 - **OpenAI 兼容模型网关**：接入 DeepSeek 等上游后对外统一模型名，同名模型可挂多个上游自动故障转移，按账号分配月度 token 额度与可用模型；DeepSeek 的 beta FIM / Chat Prefix 补全按原协议从 `/beta/*` 透传。
 - **一条命令接入**：`curl -fsSL <dsh-ee>/setup.sh | sh`（Windows 用 `irm <dsh-ee>/setup.ps1 | iex`），浏览器确认设备码后，统一令牌 `ee_at_…` 一次配好 npm 源、模型与能力中心。
 - **第三方 Harness 接入**：按集成方注册 API 客户端（`client_id` / `client_secret`），CI 或其它 Harness 用 `client_credentials` 换短期 `ee_at_` 令牌，不必把管理员令牌交给对方；scope 受所属账号权限约束，secret 只存哈希且只显示一次，每次换 token 都有审计。
-- **身份与治理**：本地账号与 LDAP / AD、RBAC、可在线调整的菜单、审计日志，以及按部门、能力、模型、终端统计的运营数据。
+- **身份与治理**：本地账号、LDAP / AD、OIDC / SAML 企业统一登录、SCIM 2.0 用户开通/停用、TOTP 多因素认证、RBAC、可在线调整的菜单、审计日志、特权角色访问评审，以及按部门、能力、模型、终端统计的运营数据。
 - **信创友好**：单个 Go 静态二进制（linux/amd64、arm64），数据库用 OceanBase 或 TiDB，支持完全离线部署。
 
 ## 架构
@@ -209,6 +209,7 @@ irm https://<dsh-ee>/setup.ps1 | iex          # Windows
 | `DSH_EE_DATA_DSN` / `DSH_EE_DATA_READ_DSN` | 数据中台的库（可写 / 只读账号）；设为 `off` 关闭数据中台 |
 | `DSH_EE_LOGIN_IP_LIMIT` / `DSH_EE_LOGIN_IP_WINDOW` | 同一客户端 IP 在固定窗口内允许的登录失败次数，默认 `50` 次 / `15m`；设为 `0` / `off` 关闭 |
 | `DSH_EE_METRICS` | 设为 `true` 时开放 `GET /metrics`（Prometheus 文本格式，只允许本机 / 内网抓取）；默认关闭 |
+| `DSH_EE_AUDIT_WEBHOOK_URL` / `_SECRET` / `_BACKFILL` | 审计日志增量外发到企业 webhook / SIEM 的地址（可选 HMAC 密钥；首次启用是否补发历史日志，默认否）；默认关闭。详见 [docs/operations.md](./docs/operations.md) §7.3 |
 | `DSH_EE_CSP` | 内容安全策略模式：`enforce`（未设置时的默认值；下发内置基线策略 + `frame-ancestors` 嵌入收口）/ `report`（`Content-Security-Policy-Report-Only`，只报告不阻断）/ `off`（显式关闭：只加现有的 `frame-ancestors` 收口，即升级前行为，回滚用）。内联脚本哈希在启动时从嵌入的 `index.html` 计算，`frame-ancestors` 与 `DSH_EE_EMBED_ORIGINS` 合并；非法值启动失败。见 [docs/operations.md](./docs/operations.md) §10.1 |
 | `DSH_EE_CSP_REPORT_URI` | 可选的 CSP 违规报告地址（`http(s)://…`）；`DSH_EE_CSP` 不是 `off` 时写进 `report-uri`。dsh-ee 不自带收集端点 |
 | `DSH_EE_TRUSTED_PROXIES` | 可信反向代理的地址 / CIDR（逗号分隔），只有它们传来的 `X-Forwarded-*` 会被采信；默认只有本机回环地址。代理在别的机器、容器网络或云负载均衡后面时必填 |
@@ -314,7 +315,7 @@ cd e2e/dsh/scenarios && npm test
 | 开发 | `/docs` | 开发文档：DSH 插件、dsh-ee 扩展、客户端接入、权限与发布（URL 固定） |
 | 开发 | `/examples` | 开发样例：精选 DSH 插件样例的固定版本安装命令、来源与许可（URL 固定） |
 | 运营 | `/admin`、`/admin/stats`、`/admin/audit` | 总览、运营数据、审计日志 |
-| 账号与权限 | `/admin/users`、`/admin/roles`、`/admin/menus`、`/admin/fields` | 用户、角色与权限、菜单与页面、字段与访问规则 |
+| 账号与权限 | `/admin/users`、`/admin/roles`、`/admin/menus`、`/admin/fields`、`/admin/access-reviews` | 用户、角色与权限、菜单与页面、字段与访问规则、访问评审 |
 | 模型与额度 | `/admin/providers`、`/admin/quotas`、`/admin/tokens` | 模型接入、额度分配、令牌管理 |
 | 能力与连接 | `/admin/plugins`、`/admin/review`、`/admin/connections` | 能力管理、待审核、企业连接 |
 | 分发与源 | `/admin/distribution`、`/admin/registry`、`/admin/upstream` | DSH 分发、npm 源、上游预载 |
@@ -343,9 +344,9 @@ cd e2e/dsh/scenarios && npm test
 
 dsh-ee 处于早期开发阶段（v0.x），版本之间接口与表结构可能变化。已知缺口：
 
-- OIDC 登录已实现（管理员配置身份提供方后可用）；本地账号与 LDAP / AD 也可用。
+- OIDC / SAML 登录已实现（管理员配置身份提供方后可用）；本地账号与 LDAP / AD 也可用。
 - DSH 本体分发已接入官方发布 feed，安装包校验 sha512，并可镜像到本地。
-- 按单实例设计：登录限流、缓存与预载任务在进程内存里，tarball 存在本地磁盘。
+- 大体按单实例设计：缓存与预载任务在进程内存里；登录失败限流、设备码与 API 客户端 IP 限流已通过数据库共享；tarball 可放 S3/MinIO 对象存储，其余数据目录仍在本地磁盘。
 
 详见 [server/README.md](./server/README.md) 的「已知限制」。
 
