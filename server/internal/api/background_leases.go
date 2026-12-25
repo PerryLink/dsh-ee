@@ -19,6 +19,7 @@ const (
 	leaseRecoveryExpiry      = "admin.recovery-expiry"
 	leaseAppRowPurge         = "app.row-purge"
 	leaseAuditRetention      = "audit.retention"
+	leaseLoginLimitPurge     = "login.limit-purge"
 	leaseRuntimeChatUploadGC = "runtime.chat-upload-gc"
 	leaseDshReleases         = "dsh.releases"
 	leaseConnectPublish      = "connect.publish"
