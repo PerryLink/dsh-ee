@@ -229,7 +229,7 @@ O dsh-ee está em desenvolvimento inicial (v0.x). As APIs e os schemas podem mud
 
 - O login OIDC está disponível assim que um administrador configura um provedor de identidade; contas locais e LDAP / AD também funcionam.
 - A distribuição do DSH Desktop lê os feeds de release oficiais, verifica sha512 e pode espelhar instaladores localmente.
-- Orientado a instância única: limites do código de dispositivo, caches e jobs de pré-carregamento ficam na memória do processo; os limites de falhas de login são compartilhados pelo banco de dados; os tarballs no disco local.
+- Orientado sobretudo a instância única: caches e jobs de pré-carregamento ficam na memória do processo; os limites de falhas de login e os limites por IP do código de dispositivo e dos clientes de API são compartilhados pelo banco de dados. Os tarballs podem usar armazenamento de objetos S3/MinIO; o restante do diretório de dados permanece no disco local.
 
 Veja a seção “Known limitations” de [server/README.md](./server/README.md) para mais detalhes.
 

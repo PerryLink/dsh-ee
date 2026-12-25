@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,47 +31,46 @@ func TestLoginIPLimitDefaults(t *testing.T) {
 	}
 }
 
-func TestObservabilityConfig(t *testing.T) {
+func TestBlobS3Config(t *testing.T) {
 	setRequiredEnv(t)
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.SlowRequestThreshold != 0 || c.OTLPEndpoint != "" || c.OTELServiceName != "dsh-ee" || c.OTELSampleRatio != 1 {
-		t.Fatalf("可观测性默认值不对：%+v", c)
+	if c.S3Bucket != "" || c.S3Endpoint != "" || c.S3Region != "us-east-1" || c.S3Prefix != "blobs/" {
+		t.Fatalf("对象存储默认值不对：%+v", c)
 	}
-	t.Setenv("DSH_EE_SLOW_REQUEST_MS", "250")
-	t.Setenv("DSH_EE_OTEL_ENDPOINT", "http://collector:4318/v1/traces")
-	t.Setenv("DSH_EE_OTEL_SERVICE_NAME", "dsh-ee-test")
-	t.Setenv("DSH_EE_OTEL_SAMPLE_RATIO", "0.25")
+	t.Setenv("DSH_EE_S3_ENDPOINT", "http://minio:9000")
+	t.Setenv("DSH_EE_S3_BUCKET", "dsh-ee")
+	t.Setenv("DSH_EE_S3_REGION", "cn-east-1")
+	t.Setenv("DSH_EE_S3_PREFIX", "/tenant-a/blobs")
+	t.Setenv("DSH_EE_S3_ACCESS_KEY", "access")
+	t.Setenv("DSH_EE_S3_SECRET_KEY", "secret")
 	c, err = Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.SlowRequestThreshold != 250*time.Millisecond || c.OTLPEndpoint != "http://collector:4318/v1/traces" ||
-		c.OTELServiceName != "dsh-ee-test" || c.OTELSampleRatio != 0.25 {
-		t.Fatalf("可观测性配置不对：%+v", c)
+	if c.S3Endpoint != "http://minio:9000" || c.S3Bucket != "dsh-ee" || c.S3Region != "cn-east-1" ||
+		c.S3Prefix != "tenant-a/blobs" || c.S3AccessKey != "access" || c.S3SecretKey != "secret" {
+		t.Fatalf("对象存储配置不对：%+v", c)
 	}
 }
 
-func TestObservabilityConfigInvalid(t *testing.T) {
-	cases := []struct {
-		key, value string
-	}{
-		{"DSH_EE_SLOW_REQUEST_MS", "abc"},
-		{"DSH_EE_SLOW_REQUEST_MS", "-1"},
-		{"DSH_EE_OTEL_ENDPOINT", "collector:4318/v1/traces"},
-		{"DSH_EE_OTEL_ENDPOINT", "ftp://collector/v1/traces"},
-		{"DSH_EE_OTEL_SAMPLE_RATIO", "-0.1"},
-		{"DSH_EE_OTEL_SAMPLE_RATIO", "1.1"},
-		{"DSH_EE_OTEL_SAMPLE_RATIO", "NaN"},
+func TestBlobS3ConfigInvalid(t *testing.T) {
+	cases := []map[string]string{
+		{"DSH_EE_S3_BUCKET": "dsh-ee"},
+		{"DSH_EE_S3_ENDPOINT": "http://minio:9000", "DSH_EE_S3_BUCKET": "dsh-ee"},
+		{"DSH_EE_S3_ENDPOINT": "http://minio:9000", "DSH_EE_S3_BUCKET": "dsh-ee", "DSH_EE_S3_ACCESS_KEY": "access"},
+		{"DSH_EE_S3_BUCKET": "dsh-ee", "DSH_EE_S3_ACCESS_KEY": "access", "DSH_EE_S3_SECRET_KEY": "secret"},
 	}
-	for _, c := range cases {
-		t.Run(c.key+"="+c.value, func(t *testing.T) {
+	for i, envs := range cases {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			setRequiredEnv(t)
-			t.Setenv(c.key, c.value)
+			for k, v := range envs {
+				t.Setenv(k, v)
+			}
 			if _, err := Load(); err == nil {
-				t.Fatalf("%s=%q 应启动失败", c.key, c.value)
+				t.Fatalf("不完整的对象存储配置应报错：%v", envs)
 			}
 		})
 	}
@@ -725,5 +725,50 @@ func TestLLMMaxInflightPerUser(t *testing.T) {
 		if _, err := Load(); err == nil {
 			t.Fatalf("%q 应让启动失败", v)
 		}
+	}
+}
+func TestObservabilityConfig(t *testing.T) {
+	setRequiredEnv(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SlowRequestThreshold != 0 || c.OTLPEndpoint != "" || c.OTELServiceName != "dsh-ee" || c.OTELSampleRatio != 1 {
+		t.Fatalf("可观测性默认值不对：%+v", c)
+	}
+	t.Setenv("DSH_EE_SLOW_REQUEST_MS", "250")
+	t.Setenv("DSH_EE_OTEL_ENDPOINT", "http://collector:4318/v1/traces")
+	t.Setenv("DSH_EE_OTEL_SERVICE_NAME", "dsh-ee-test")
+	t.Setenv("DSH_EE_OTEL_SAMPLE_RATIO", "0.25")
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SlowRequestThreshold != 250*time.Millisecond || c.OTLPEndpoint != "http://collector:4318/v1/traces" ||
+		c.OTELServiceName != "dsh-ee-test" || c.OTELSampleRatio != 0.25 {
+		t.Fatalf("可观测性配置不对：%+v", c)
+	}
+}
+
+func TestObservabilityConfigInvalid(t *testing.T) {
+	cases := []struct {
+		key, value string
+	}{
+		{"DSH_EE_SLOW_REQUEST_MS", "abc"},
+		{"DSH_EE_SLOW_REQUEST_MS", "-1"},
+		{"DSH_EE_OTEL_ENDPOINT", "collector:4318/v1/traces"},
+		{"DSH_EE_OTEL_ENDPOINT", "ftp://collector/v1/traces"},
+		{"DSH_EE_OTEL_SAMPLE_RATIO", "-0.1"},
+		{"DSH_EE_OTEL_SAMPLE_RATIO", "1.1"},
+		{"DSH_EE_OTEL_SAMPLE_RATIO", "NaN"},
+	}
+	for _, c := range cases {
+		t.Run(c.key+"="+c.value, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv(c.key, c.value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("%s=%q 应启动失败", c.key, c.value)
+			}
+		})
 	}
 }

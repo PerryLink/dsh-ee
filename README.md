@@ -271,7 +271,7 @@ dsh-ee is in early development (v0.x). APIs and schemas may change between relea
 
 - OIDC login is implemented once an administrator configures an identity provider; local accounts and LDAP / AD also work.
 - DSH Desktop distribution reads the official release feeds, verifies sha512, and can mirror installers locally.
-- Mostly single-instance oriented: device-code rate limits, caches and preload jobs live in process memory; login failure limits are shared through the database; tarballs live on local disk.
+- Mostly single-instance oriented: caches and preload jobs live in process memory; login failure limits and device-code / API client IP rate limits are shared through the database. Tarballs can use S3/MinIO object storage; the rest of the data directory stays on local disk.
 
 See the "Known limitations" section of [server/README.md](./server/README.md) for details.
 
