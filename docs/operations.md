@@ -126,6 +126,10 @@ go run ./cmd/seed                  # 可选：演示数据（角色、员工、�
 | `DSH_EE_DATA_DSN` | 主库名 + `_data` | 否 | 数据中台库（可写账号）；设 `off` 关闭数据中台 |
 | `DSH_EE_DATA_READ_DSN` | 自动创建只读账号 | 否 | 数据中台只读账号；账号没权限建用户时由 DBA 提供 |
 | `DSH_EE_ADMIN_MODE_UNIT` | `1h` | 否 | **只给自动化测试**调整「管理模式 1/8 小时」里「1 小时」的长度，生产不要设 |
+| `DSH_EE_SLOW_REQUEST_MS` | 关闭（`0`） | 否 | 访问日志里耗时达到该毫秒数的请求该行记 `WARN`；默认关闭 |
+| `DSH_EE_OTEL_ENDPOINT` | 空 | 否 | OpenTelemetry OTLP/HTTP traces 端点（如 `http://collector:4318/v1/traces`；只给 base URL 时补 `/v1/traces`）；设置后启用链路追踪，默认关闭 |
+| `DSH_EE_OTEL_SERVICE_NAME` | `dsh-ee` | 否 | 链路追踪的 `service.name` |
+| `DSH_EE_OTEL_SAMPLE_RATIO` | `1` | 否 | 根 span 采样比例，`0`～`1`；高流量生产环境可按需调低 |
 | `DSH_EE_RATE_LIMIT` | `60` | 否 | `/v1/*` 与 `/mcp` 的每令牌限流，单位「次/分钟」；计数在数据库 `shared_rate_limits` 里，多实例部署时是所有实例合计的一份额度，`0` 或 `off` 关闭 |
 | `DSH_EE_NPM_RATE_LIMIT` | 关闭（`0`） | 否 | `/npm/*` 的每令牌限流，单位「次/分钟」；默认关闭，由运维按需开启。与 `DSH_EE_RATE_LIMIT` 分开计数、额度独立。一个依赖多的项目一次 `npm install` 可能上千请求，开启时请给足额度（建议 ≥3000），否则安装会被 429 拉长甚至失败 |
 | `DSH_EE_NPM_CACHE_MAX_BYTES` | 不限（`0`） | 否 | npm 缓存（`blobs` 目录全部 tarball）总量上限，支持 `KiB/MiB/GiB/TiB` 或纯字节数；默认不限，按需开启。达到上限后拒绝新的写盘：上游按需回源、同步预载、发布、离线导入都返回 507，已缓存/已上架内容照常可读、不删除；不做自动淘汰。**开启前先看当前用量**（`du -sh $DSH_EE_DATA_DIR/blobs`，或启动日志「npm 缓存用量」），上限要高于当前用量并留足余量，否则一开启所有新写盘立即 507。用量启动时扫盘 + 写入累加，写盘前距上次全量扫描超过 5 分钟会重扫一次（多实例共享盘时低估最多一个周期） |
@@ -319,12 +323,13 @@ dsh-ee backup restore --in /srv/backup/dsh-ee-2026-12-16 --yes
 
 日志格式与字段（`server/cmd/dsh-ee/main.go`、`server/internal/api/server.go`）：
 
-- 每个请求一行：`msg=http method=GET path=/api/… status=200 ms=…`（不记 query、不记请求体/令牌）。
+- 每个请求一行：`msg=http method=GET path=/api/… status=200 ms=… request_id=…`（不记 query、不记请求体/令牌）；开启链路追踪时另带 `trace_id=…`。超过 `DSH_EE_SLOW_REQUEST_MS` 的请求这一行记 `WARN`。
+- 所有响应带 `X-Request-Id`：请求里已有合法值时原样沿用（不覆盖），否则服务端生成；同一个 id 写进访问日志，方便和客户端 / 反向代理对账。
 - 启动/关闭：`dsh-ee 已启动 addr=… version=…`、`正在关闭`；启动失败 `启动失败 err=…` 后进程退出。
 - 数据库未就绪：`数据库还没就绪，3 秒后重试`；超过 `DSH_EE_DB_WAIT` 后失败。
 - 后台任务/告警：清理过期会话失败、写审计日志失败、上游请求失败/切换、数据中台没开起来、镜像任务失败等。
 
-**没有实现的**：日志级别开关、文件轮转、进程日志的 syslog/webhook 外发、慢请求日志（设计）。需要长期保留时用容器日志驱动或 journald 的轮转配置在外部处理。**审计日志在数据库里，不在进程日志里**，见 [architecture.md](./architecture.md) §6；审计日志可选 webhook 增量外发见 §7.2。
+**没有实现的**：日志级别开关、文件轮转、syslog/webhook 外发（设计）。需要长期保留时用容器日志驱动或 journald 的轮转配置在外部处理。**审计日志在数据库里，不在进程日志里**，见 [architecture.md](./architecture.md) §6。
 
 ### 7.1 监控指标（`GET /metrics`）
 
@@ -349,46 +354,15 @@ dsh-ee backup restore --in /srv/backup/dsh-ee-2026-12-16 --yes
 - 用量细项计数只在网关记账成功后累加，和 `usage_logs` 的口径一致；用量细项本身不拆分标签。HTTP 路由模板和 provider/model 都是有限集合，不含真实 ID、账号、IP、令牌或请求内容。
 - 指标接口不带登录鉴权，只靠来源限制；抓取端应直连服务，服务端不采信 `X-Forwarded-For`。
 
-### 7.2 审计日志 webhook 外发
+### 7.2 链路追踪（OpenTelemetry）
 
-设置 `DSH_EE_AUDIT_WEBHOOK_URL` 后，服务按 `audit_logs.id` 游标把新审计事件批量投递到企业 webhook / SIEM。后台任务租约名是 `audit.webhook`，多实例部署时只有一个实例发送；投递失败的批次不推进游标，下一轮重试（至少一次）。游标存于 `audit_forward_state`，默认首次启用时从当前最大 id 之后开始。
+设置 `DSH_EE_OTEL_ENDPOINT` 后，服务通过 OTLP/HTTP 导出 OpenTelemetry traces。端点可以写完整的 traces URL（如 `https://collector.example.com/v1/traces`），也可以只写 base URL（自动补 `/v1/traces`）。`DSH_EE_OTEL_SERVICE_NAME` 默认 `dsh-ee`，`DSH_EE_OTEL_SAMPLE_RATIO` 默认 `1`（根 span 采样比例，生产高流量可调低）。
 
-建议使用 `https://` 目标并设置 `DSH_EE_AUDIT_WEBHOOK_SECRET`；未设置密钥时服务仍会投递，但会启动告警且请求不带签名。
-
-| 环境变量 | 说明 |
-|---|---|
-| `DSH_EE_AUDIT_WEBHOOK_URL` | `http(s)://` 完整地址；为空关闭。启动时校验，不接受 URL 里的用户名密码 |
-| `DSH_EE_AUDIT_WEBHOOK_SECRET` | 可选。设置后用 HMAC-SHA256 对**请求体原文**签名，放在 `X-DshEE-Signature: sha256=<hex>` |
-| `DSH_EE_AUDIT_WEBHOOK_BACKFILL` | 默认 `false`。设为 `true` 且游标还不存在时，从最早审计日志开始补发；已有游标时不会重发 |
-
-请求体（`POST`，`Content-Type: application/json`）：
-
-```json
-{
-  "type": "dsh-ee.audit.batch",
-  "version": 1,
-  "sent_at": "2026-12-16T12:00:00Z",
-  "events": [
-    {
-      "id": 100,
-      "actor_id": 1,
-      "actor_name": "admin",
-      "action": "user.create",
-      "target": "alice",
-      "detail": {},
-      "ip": "192.0.2.10",
-      "via": "web",
-      "token_id": null,
-      "client": "",
-      "created_at": "2026-12-16T11:59:59.999Z",
-      "actor_display_name": "管理员",
-      "actor_department": "运维部"
-    }
-  ]
-}
-```
-
-每批最多 200 条，按 `id` 升序；`events` 字段与 `/api/admin/audit` 返回对象一致。收到 2xx 后游标才前进，非 2xx、超时和跳转都视为失败。webhook 客户端不跟随 3xx，避免把审计内容与签名送到其他主机。调整或重新开始补发前，先停用外发并删除对应游标：`DELETE FROM audit_forward_state WHERE name = 'webhook'`。
+- 每个入口请求创建一个 server span，带 `http.request.method`、`url.path`、`dsh_ee.request_id` 与 `http.response.status_code`；路径按访问日志规则脱敏，5xx 标 Error。
+- 复用模型 `upstream` 客户端、OIDC 客户端和目录下载等出站请求会创建 client span，并注入 W3C `traceparent`；入口请求带合法 `traceparent` 时会作为上游 trace 的父链。访问日志的 `trace_id` 与 trace 对得上。
+- 不记录 query、请求体、令牌或响应内容；trace 里也不含这些内容。
+- 导出是异步批量；collector 不可用或导出失败不会阻塞、也不会改变业务请求，但追踪数据可能丢失。日志仍是 slog TextHandler；没有 JSON 日志、日志级别开关、轮转或 syslog（设计）。
+- 覆盖范围是入口 HTTP、模型网关/扩展/连接复用 `upstream` 的请求、OIDC 和目录下载；npm 上游、DSH 发行包下载等使用独立 HTTP 客户端的出站请求暂未统一加 client span。
 
 ## 8. 健康检查
 
@@ -536,7 +510,7 @@ frame-ancestors 'self' <仅 /a/*：DSH_EE_EMBED_ORIGINS 与设置里追加的来
 |---|---|
 | 定时备份、演练脚本 | 有内置 `dsh-ee backup create/restore`（§6.1）；没有自动调度、增量/时间点备份和演练脚本 |
 | 自动升级、降级迁移、版本回滚工具 | 没有；手工换二进制/安装包 |
-| 链路追踪、慢请求日志 | 没有；已有 Prometheus 指标（§7.1）、文本日志与 `/healthz` |
+| 链路追踪、慢请求日志 | 已实现 OTLP/HTTP 追踪（§7.2）和慢请求 WARN（§7）；未接入的独立 HTTP 客户端见 §7.2 |
 | 日志级别/轮转/syslog/Webhook | 没有；在外部日志设施处理 |
 | 审计导出、保留期、外发 | 审计 webhook 增量外发已实现（§7.2）；导出与保留期设置尚未实现，只有 `/admin/audit` 页面查询 |
 | 多实例完整水平扩展 | 周期后台任务已用 `background_leases` 租约选主、一次性状态已入数据库 `ephemeral_states`、同步任务已按实例（主机名+监听地址）做作业级归属（§9.2）；每令牌/嵌入限流已用数据库共享（`shared_rate_limits`/`embed_rates`），登录限流、缓存、预载任务、MCP 事件流仍在进程内存，tarball 在本地磁盘，启动迁移已用数据库行锁串行化（`migration_lock`）；共享存储/对象存储没有 |
